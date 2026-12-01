@@ -41,15 +41,47 @@ pub(crate) fn parse_outbound_http_url(raw_url: &str) -> Option<OutboundUrlParts>
     })
 }
 
-/// Checks OCap host allowlist, Cloud Metadata SSRF hostname shield, and Outbound Egress Secret DLP.
-/// Returns `Ok(is_explicitly_allowlisted_host)` where `true` indicates the hostname/host_port was
-/// explicitly named in `allow_net` (rather than only matching wildcard `"*"`).
-pub(crate) fn check_boa_outbound_fetch_ocap_and_dlp(
-    parts: &OutboundUrlParts,
+/// Checks Ring 4 Outbound Egress Secret DLP on URL, outbound headers, and body bytes.
+/// Runs before in-memory mocks/cassettes so DLP enforcement is never bypassed by `Slice.mockFetch`.
+pub(crate) fn check_boa_outbound_fetch_dlp(
     raw_url: &str,
     headers_json: &str,
     body: &[u8],
-) -> Result<bool, String> {
+) -> Result<(), String> {
+    let tenant_id = active_tenant_id_or_default();
+    let dlp_err = BOA_EGRESS_SECRETS.with(|sec_cell| {
+        let secrets = sec_cell.borrow();
+        if secrets.is_empty() {
+            return None;
+        }
+        let body_lossy = String::from_utf8_lossy(body);
+        verify_egress_secrets_slice(&tenant_id, &secrets, raw_url)
+            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, headers_json))
+            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &body_lossy))
+            .and_then(|()| {
+                if !body.is_empty() && !body.is_ascii() {
+                    let b64 = crate::intrinsics::base64_encode(body, false);
+                    verify_egress_secrets_slice(&tenant_id, &secrets, &b64)
+                } else {
+                    Ok(())
+                }
+            })
+            .err()
+    });
+
+    if let Some(violation) = dlp_err {
+        let msg = violation.to_string();
+        record_boa_violation_once(violation);
+        return Err(msg);
+    }
+
+    Ok(())
+}
+
+/// Checks Cloud Metadata SSRF hostname shield and OCap network host allowlist (`allow_net`).
+/// Returns `Ok(is_explicitly_allowlisted_host)` where `true` indicates the hostname/host_port was
+/// explicitly named in `allow_net` (rather than only matching wildcard `"*"`).
+pub(crate) fn check_boa_outbound_fetch_ocap(parts: &OutboundUrlParts) -> Result<bool, String> {
     let tenant_id = active_tenant_id_or_default();
 
     // 1. SSRF Cloud Metadata Shield (blocks 169.254.169.254, metadata.google.internal, etc. unconditionally)
@@ -80,33 +112,20 @@ pub(crate) fn check_boa_outbound_fetch_ocap_and_dlp(
         return Err(msg);
     }
 
-    // 3. Outbound Egress Secret DLP Inspection (scans URL query, outbound headers, and body for raw/Base64/Base64URL secrets)
-    let dlp_err = BOA_EGRESS_SECRETS.with(|sec_cell| {
-        let secrets = sec_cell.borrow();
-        if secrets.is_empty() {
-            return None;
-        }
-        let body_lossy = String::from_utf8_lossy(body);
-        verify_egress_secrets_slice(&tenant_id, &secrets, raw_url)
-            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, headers_json))
-            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &body_lossy))
-            .and_then(|()| {
-                if !body.is_empty() && !body.is_ascii() {
-                    let b64 = crate::intrinsics::base64_encode(body, false);
-                    verify_egress_secrets_slice(&tenant_id, &secrets, &b64)
-                } else {
-                    Ok(())
-                }
-            })
-            .err()
-    });
+    Ok(explicit_host_grant)
+}
 
-    if let Some(violation) = dlp_err {
-        let msg = violation.to_string();
-        record_boa_violation_once(violation);
-        return Err(msg);
-    }
-
+/// Checks OCap host allowlist, Cloud Metadata SSRF hostname shield, and Outbound Egress Secret DLP.
+/// Returns `Ok(is_explicitly_allowlisted_host)` where `true` indicates the hostname/host_port was
+/// explicitly named in `allow_net` (rather than only matching wildcard `"*"`).
+pub(crate) fn check_boa_outbound_fetch_ocap_and_dlp(
+    parts: &OutboundUrlParts,
+    raw_url: &str,
+    headers_json: &str,
+    body: &[u8],
+) -> Result<bool, String> {
+    let explicit_host_grant = check_boa_outbound_fetch_ocap(parts)?;
+    check_boa_outbound_fetch_dlp(raw_url, headers_json, body)?;
     Ok(explicit_host_grant)
 }
 

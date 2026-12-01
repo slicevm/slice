@@ -7,7 +7,7 @@ use super::process_and_errors::{
     handle_uncaught_js_error, run_jobs_and_check_rejections, try_emit_before_exit,
 };
 use super::timers_and_state::{
-    ACTIVE_ASYNC_ITEMS, EVENT_LOOP_STATE, InFlightFetchHandle, QueuedAsyncFetch,
+    ACTIVE_ASYNC_ITEMS, ACTIVE_EXT_CALLS, EVENT_LOOP_STATE, InFlightFetchHandle, QueuedAsyncFetch,
     clear_event_loop_state, current_event_loop_clock_ms, has_pending_event_loop_work,
     virtual_time_warp_add,
 };
@@ -251,6 +251,15 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
             continue;
         }
 
+        // 4b. Poll pending async host extension futures concurrently (`#238`)
+        if ACTIVE_EXT_CALLS.with(|c| c.get()) > 0 {
+            match poll_pending_ext_calls(ctx) {
+                ExtPollOutcome::NoProgress => {}
+                ExtPollOutcome::Settled => continue,
+                ExtPollOutcome::Abort => return,
+            }
+        }
+
         // 5. Fire all ready timers (`deadline_ms <= now_ms`) in deterministic `(deadline_ms, !is_immediate, id)` order
         // so `setImmediate` check-phase tasks always execute before `setTimeout(0)` timers scheduled at the same millisecond,
         // re-verifying liveness right before each callback so `clearTimeout` / `clearInterval` / `timer.refresh()` inside an
@@ -341,29 +350,42 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
         }
 
         // 6. Check if any work remains; if not, exit cleanly
-        let (in_flight_count, has_refed_timers, next_timer_deadline, has_queued) = EVENT_LOOP_STATE
-            .with(|st| {
-                let loop_st = st.borrow();
-                let has_refed = loop_st.timers.iter().any(|t| !t.cancelled && t.refed);
-                let next_dl = loop_st
-                    .timers
-                    .iter()
-                    .filter(|t| !t.cancelled)
-                    .map(|t| t.deadline_ms)
-                    .min();
-                (
-                    loop_st.in_flight_fetches.len(),
-                    has_refed,
-                    next_dl,
-                    !loop_st.queued_fetches.is_empty(),
-                )
-            });
+        let (
+            in_flight_count,
+            pending_ext_count,
+            earliest_ext_dl,
+            has_refed_timers,
+            next_timer_deadline,
+            has_queued,
+        ) = EVENT_LOOP_STATE.with(|st| {
+            let loop_st = st.borrow();
+            let has_refed = loop_st.timers.iter().any(|t| !t.cancelled && t.refed);
+            let next_dl = loop_st
+                .timers
+                .iter()
+                .filter(|t| !t.cancelled)
+                .map(|t| t.deadline_ms)
+                .min();
+            let ext_dl = loop_st
+                .pending_ext_calls
+                .iter()
+                .filter_map(|c| c.deadline.map(|(dl, _)| dl))
+                .min();
+            (
+                loop_st.in_flight_fetches.len(),
+                loop_st.pending_ext_calls.len(),
+                ext_dl,
+                has_refed,
+                next_dl,
+                !loop_st.queued_fetches.is_empty(),
+            )
+        });
 
         if has_queued {
             continue;
         }
         let has_worker_work = crate::workers::has_pending_worker_work();
-        if in_flight_count == 0 && !has_refed_timers && !has_worker_work {
+        if in_flight_count == 0 && pending_ext_count == 0 && !has_refed_timers && !has_worker_work {
             if try_emit_before_exit(ctx, &mut before_exit_count) {
                 continue;
             }
@@ -372,9 +394,27 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
             break;
         }
 
-        // 7. Either warp virtual time (deterministic mode with 0 in-flight fetches) or wait on I/O / worker / timer
+        // 7. Either warp virtual time (deterministic mode with 0 in-flight fetches) or wait on I/O / ext / worker / timer
         let now_ms = current_event_loop_clock_ms();
         if in_flight_count == 0 {
+            if pending_ext_count > 0 {
+                let mut wait_dur = Duration::from_millis(5);
+                if let Some(ext_dl) = earliest_ext_dl {
+                    wait_dur =
+                        wait_dur.min(ext_dl.saturating_duration_since(std::time::Instant::now()));
+                }
+                if let Some(target_ms) = next_timer_deadline {
+                    if target_ms > now_ms {
+                        wait_dur = wait_dur.min(Duration::from_millis(target_ms - now_ms));
+                    } else {
+                        wait_dur = Duration::ZERO;
+                    }
+                }
+                if !wait_dur.is_zero() {
+                    std::thread::park_timeout(wait_dur);
+                }
+                continue;
+            }
             if has_worker_work {
                 let wait_dur = match next_timer_deadline {
                     Some(target_ms) if target_ms > now_ms => {
@@ -411,7 +451,7 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
             }
         } else {
             // Wait on the concurrent fetch completion channel up to the next timer deadline
-            let wait_dur = match next_timer_deadline {
+            let mut wait_dur = match next_timer_deadline {
                 Some(target_ms) => {
                     if BOA_DET_STATE.with(|s| s.get().is_some()) {
                         Duration::from_millis(5)
@@ -423,6 +463,9 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
                 }
                 None => MAX_CONCURRENT_FETCH_WAIT,
             };
+            if pending_ext_count > 0 {
+                wait_dur = wait_dur.min(Duration::from_millis(5));
+            }
 
             let recv_opt = EVENT_LOOP_STATE.with(|st| st.borrow().fetch_rx.recv_timeout(wait_dur));
             match recv_opt {
@@ -466,4 +509,130 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
             }
         }
     }
+}
+
+enum ExtPollOutcome {
+    NoProgress,
+    Settled,
+    Abort,
+}
+
+#[cold]
+#[inline(never)]
+fn poll_pending_ext_calls(ctx: &mut Context) -> ExtPollOutcome {
+    use std::sync::atomic::Ordering;
+    use std::task::{Context as TaskContext, Poll};
+    use std::time::Instant;
+
+    let taken_ext_calls = EVENT_LOOP_STATE.with(|st| {
+        let mut loop_st = st.borrow_mut();
+        if loop_st.pending_ext_calls.is_empty() {
+            ACTIVE_EXT_CALLS.with(|c| c.set(0));
+            Vec::new()
+        } else {
+            std::mem::take(&mut loop_st.pending_ext_calls)
+        }
+    });
+    if taken_ext_calls.is_empty() {
+        return ExtPollOutcome::NoProgress;
+    }
+
+    let waker = crate::bindings::extensions::current_thread_park_waker();
+    let mut task_cx = TaskContext::from_waker(&waker);
+    let now = Instant::now();
+    let mut still_pending = Vec::with_capacity(taken_ext_calls.len());
+    let mut completed_exts = Vec::new();
+    let mut ext_violation: Option<SandboxViolation> = None;
+
+    for mut call in taken_ext_calls {
+        if ext_violation.is_some() {
+            call.cancel.store(true, Ordering::Release);
+            continue;
+        }
+        if call.cancel.load(Ordering::Acquire) {
+            ext_violation = Some(SandboxViolation::ExecutionInterrupted {
+                tenant_id: call.tenant_id.clone(),
+            });
+            continue;
+        }
+        if let Some((dl, limit_ms)) = call.deadline
+            && now >= dl
+        {
+            call.cancel.store(true, Ordering::Release);
+            ext_violation = Some(SandboxViolation::WallClockExceeded {
+                tenant_id: call.tenant_id.clone(),
+                limit_ms,
+            });
+            continue;
+        }
+        match call.fut.as_mut().poll(&mut task_cx) {
+            Poll::Ready(res) => completed_exts.push((call, res)),
+            Poll::Pending => still_pending.push(call),
+        }
+    }
+
+    if let Some(v) = ext_violation {
+        for call in still_pending {
+            call.cancel.store(true, Ordering::Release);
+        }
+        BOA_VIOLATION.with(|slot| {
+            if slot.borrow().is_none() {
+                *slot.borrow_mut() = Some(v);
+            }
+        });
+        clear_event_loop_state();
+        return ExtPollOutcome::Abort;
+    }
+
+    EVENT_LOOP_STATE.with(|st| {
+        let mut loop_st = st.borrow_mut();
+        if !still_pending.is_empty() {
+            still_pending.append(&mut loop_st.pending_ext_calls);
+            loop_st.pending_ext_calls = still_pending;
+        }
+        ACTIVE_EXT_CALLS.with(|c| c.set(loop_st.pending_ext_calls.len() as u32));
+    });
+
+    if completed_exts.is_empty() {
+        return ExtPollOutcome::NoProgress;
+    }
+
+    for (call, res) in completed_exts {
+        let prev_als = if let Some(ref snap) = call.als_snap {
+            Some(BOA_ALS_SNAP.with(|s| s.replace(snap.clone())))
+        } else if BOA_ALS_ACTIVE.with(|a| a.get()) {
+            Some(BOA_ALS_SNAP.with(|s| s.replace(JsValue::undefined())))
+        } else {
+            None
+        };
+        let js_outcome = crate::bindings::extensions::convert_ext_call_result(
+            res,
+            &call.tenant_id,
+            call.max_result_bytes,
+            ctx,
+        );
+        match js_outcome {
+            Ok(val) => {
+                let _ = call.resolve_fn.call(&JsValue::undefined(), &[val], ctx);
+            }
+            Err(err) => {
+                let reason = err
+                    .into_opaque(ctx)
+                    .unwrap_or_else(|e| JsValue::from(boa_engine::js_string!(e.to_string())));
+                let _ = call.reject_fn.call(&JsValue::undefined(), &[reason], ctx);
+            }
+        }
+        if let Some(prev) = prev_als {
+            BOA_ALS_SNAP.with(|s| *s.borrow_mut() = prev);
+        }
+        if BOA_VIOLATION.with(|v| v.borrow().is_some()) {
+            clear_event_loop_state();
+            return ExtPollOutcome::Abort;
+        }
+    }
+    if !run_jobs_and_check_rejections(ctx) {
+        clear_event_loop_state();
+        return ExtPollOutcome::Abort;
+    }
+    ExtPollOutcome::Settled
 }

@@ -152,7 +152,15 @@ Slice provides `< 5 microsecond` copy-on-write state snapshots:
 
 ### Recipe: Tree-of-Thought (ToT) AI Code Exploration with Instant Rollback
 
-Suppose an LLM agent generates 3 candidate patches that mutate files and state. You can test each candidate against your invariants and roll back failed candidates in microseconds:
+Suppose an LLM agent generates 3 candidate patches that mutate files and state. You can test each candidate against your invariants and roll back failed candidates in microseconds.
+
+> **Required filesystem grants**: Because Slice is deny-by-default, run this script with `--allow-read=/tmp --allow-write=/tmp` (or `--virtual-mount=/tmp` for pure in-memory isolation without touching host disk):
+>
+> ```bash
+> slice run --allow-read=/tmp --allow-write=/tmp tot_explore.ts
+> ```
+>
+> When calling `slice_eval_ts` over `slice mcp`, pass `artifacts: true` to automatically mount an empty in-memory `/artifacts` directory without needing a host filesystem grant.
 
 ```typescript
 import * as fs from "node:fs";

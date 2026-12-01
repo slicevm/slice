@@ -730,9 +730,9 @@ fn test_issue_8_mcp_allow_net_honored_and_attenuated() {
     assert!(r_ok.contains(r#""isError":false"#));
     assert!(r_ok.contains(r#"\"value\":\"200\""#));
 
-    // 2. `allowNet: ["example.com"]` attenuates child so `allowed-second.com` is blocked in that call
+    // 2. `allowNet: ["example.com"]` attenuates child so unmocked `allowed-second.com` is blocked in that call
     let r_attenuated = handle_mcp_jsonrpc_line(
-        r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"slice_eval_ts","arguments":{"code":"Slice.mockFetch(\"https://allowed-second.com/x\", {status:200, body:\"hi\"}); Slice.fetchSync(\"https://allowed-second.com/x\").status","allowNet":["example.com"]}}}"#,
+        r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"slice_eval_ts","arguments":{"code":"Slice.fetchSync(\"https://allowed-second.com/x\").status","allowNet":["example.com"]}}}"#,
         &mut isolate,
     )
     .unwrap();
@@ -2149,4 +2149,99 @@ export default {
     drop(conn);
     server_handle.join().unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_v0153_wave3_mcp_instructions_resources_and_timeout_schema() {
+    use crate::diagnostics::handle_mcp_jsonrpc_line;
+    use slice_engine::SliceIsolate;
+    use slice_sandbox::CapabilityToken;
+
+    let caps = CapabilityToken::pure_compute()
+        .with_read_prefix("/tmp")
+        .with_write_prefix("/tmp")
+        .with_net_host("api.example.com");
+    let mut isolate = SliceIsolate::spawn("mcp-w3-dx", 247, caps, 2_000_000, 32 * 1024 * 1024);
+    isolate.max_wall_clock_ms = Some(5000);
+
+    // 1. initialize returns capabilities.resources + dynamic instructions reflecting active grants
+    let init_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let init_val: serde_json::Value = serde_json::from_str(&init_raw).unwrap();
+    assert!(init_val["result"]["capabilities"]["resources"].is_object());
+    let instructions = init_val["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("read=[/tmp]"));
+    assert!(instructions.contains("write=[/tmp]"));
+    assert!(instructions.contains("net=[api.example.com]"));
+    assert!(instructions.contains("timeout=5000ms"));
+    assert!(instructions.contains("slice://types/slice.d.ts"));
+
+    // 2. resources/list advertises slice://types/slice.d.ts and slice://docs/sandbox
+    let list_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/list","params":{}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let list_val: serde_json::Value = serde_json::from_str(&list_raw).unwrap();
+    let uris: Vec<&str> = list_val["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["uri"].as_str())
+        .collect();
+    assert!(uris.contains(&"slice://types/slice.d.ts"));
+    assert!(uris.contains(&"slice://docs/sandbox"));
+
+    // 3. resources/read serves slice.d.ts and sandbox docs, and rejects unknown URIs with -32602
+    let dts_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"slice://types/slice.d.ts"}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let dts_val: serde_json::Value = serde_json::from_str(&dts_raw).unwrap();
+    assert!(
+        dts_val["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("declare namespace Slice")
+    );
+
+    let docs_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"slice://docs/sandbox"}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let docs_val: serde_json::Value = serde_json::from_str(&docs_raw).unwrap();
+    assert!(
+        docs_val["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("api.example.com")
+    );
+
+    let bad_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"slice://unknown"}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let bad_val: serde_json::Value = serde_json::from_str(&bad_raw).unwrap();
+    assert_eq!(bad_val["error"]["code"], -32602);
+
+    // 4. tools/list exposes timeoutMs on slice_eval_ts
+    let tools_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/list","params":{}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let tools_val: serde_json::Value = serde_json::from_str(&tools_raw).unwrap();
+    let eval_tool = tools_val["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "slice_eval_ts")
+        .unwrap();
+    assert!(eval_tool["inputSchema"]["properties"]["timeoutMs"].is_object());
 }

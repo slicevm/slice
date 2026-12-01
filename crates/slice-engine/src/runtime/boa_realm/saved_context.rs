@@ -9,9 +9,9 @@ use super::{
     BOA_KV_MEM_BUDGET, BOA_LAST_EXIT_CODE, BOA_LAST_OCAP_VIOLATION, BOA_NET_HOSTS,
     BOA_PROCESS_EXIT, BOA_SES_BASELINE_SIGS, BOA_SES_INTL_SIG_PAIR, BOA_STDOUT, BOA_UNCAUGHT_ERROR,
     BOA_UNHANDLED_REJECTIONS, BOA_VIOLATION, BOA_WAIT_UNTIL_COUNT, BOA_WS_UPGRADED, BoaFsCaps,
-    CapturedBoaHttpRes, DIRTY_ALS, DIRTY_FETCH_MOCK, DIRTY_SOCKETS, DIRTY_WASM, DIRTY_WEBSOCKET,
-    EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC, EXEC_DIRTY_EXIT, EXEC_DIRTY_REJECTIONS,
-    EXEC_DIRTY_UNCAUGHT, SES_INTRINSIC_COUNT, SesIntlSigDelta, SesProtoSig,
+    CapturedBoaHttpRes, DIRTY_ALS, DIRTY_EVENT_LOOP, DIRTY_FETCH_MOCK, DIRTY_SOCKETS, DIRTY_WASM,
+    DIRTY_WEBSOCKET, EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC, EXEC_DIRTY_EXIT,
+    EXEC_DIRTY_REJECTIONS, EXEC_DIRTY_UNCAUGHT, SES_INTRINSIC_COUNT, SesIntlSigDelta, SesProtoSig,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use slice_sandbox::SandboxViolation;
@@ -202,10 +202,12 @@ impl SavedIsolateContextGuard {
 
 impl Drop for SavedIsolateContextGuard {
     fn drop(&mut self) {
+        let child_dirty = BOA_DIRTY_SUBSYSTEMS.with(|d| d.get());
         if let Some(ev) = self.saved_ev_loop.take() {
             crate::event_loop::restore_event_loop_state(ev);
+        } else if (child_dirty & DIRTY_EVENT_LOOP) != 0 {
+            crate::event_loop::clear_event_loop_state();
         }
-        let child_dirty = BOA_DIRTY_SUBSYSTEMS.with(|d| d.get());
         if let Some(ws) = self.saved_wasm_state.take() {
             crate::wasm::restore_thread_wasm_state(ws);
         } else if (child_dirty & DIRTY_WASM) != 0 {

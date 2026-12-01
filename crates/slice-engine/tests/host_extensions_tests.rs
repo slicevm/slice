@@ -5,6 +5,7 @@ use crate::{
 };
 use slice_sandbox::{CapabilityToken, SandboxViolation};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -397,5 +398,247 @@ fn test_v0150_mcu_slice_host_extension_adapter_bytes_json_and_ocap() {
     assert!(
         matches!(err, SandboxViolation::ExtensionDenied { ref target, .. } if target == "gpio.invoke"),
         "expected ExtensionDenied for gpio.invoke, got {err:?}"
+    );
+}
+
+struct ConcurrentAsyncExt {
+    in_flight: Arc<AtomicUsize>,
+    peak_in_flight: Arc<AtomicUsize>,
+}
+
+impl SliceExtension for ConcurrentAsyncExt {
+    fn name(&self) -> &'static str {
+        "conc"
+    }
+
+    fn methods(&self) -> &'static [ExtMethod] {
+        const METHODS: &[ExtMethod] = &[ExtMethod::r#async("delay")];
+        METHODS
+    }
+
+    fn call(&self, _ctx: &ExtCallCtx, method: &str, _arg: ExtValue) -> Result<ExtValue, ExtError> {
+        Err(ExtError::InvalidArgument(format!(
+            "sync call unsupported: {method}"
+        )))
+    }
+
+    fn call_async(&self, _ctx: &ExtCallCtx, _method: &str, arg: ExtValue) -> ExtFuture {
+        let id = match arg {
+            ExtValue::Json(v) => v.as_u64().unwrap_or(0),
+            ExtValue::Bytes(_) => 0,
+        };
+        let in_flight = Arc::clone(&self.in_flight);
+        let peak = Arc::clone(&self.peak_in_flight);
+
+        struct DelayFuture {
+            id: u64,
+            started: bool,
+            ready: Arc<AtomicBool>,
+            waker_slot: Arc<std::sync::Mutex<Option<std::task::Waker>>>,
+            in_flight: Arc<AtomicUsize>,
+            peak: Arc<AtomicUsize>,
+        }
+
+        impl std::future::Future for DelayFuture {
+            type Output = Result<ExtValue, ExtError>;
+
+            fn poll(
+                mut self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Self::Output> {
+                if self.ready.load(Ordering::Acquire) {
+                    self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                    return std::task::Poll::Ready(Ok(ExtValue::Json(serde_json::json!(
+                        self.id * 10
+                    ))));
+                }
+                *self.waker_slot.lock().unwrap() = Some(cx.waker().clone());
+                if !self.started {
+                    self.started = true;
+                    let cur = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+                    self.peak.fetch_max(cur, Ordering::AcqRel);
+                    let ready = Arc::clone(&self.ready);
+                    let waker_slot = Arc::clone(&self.waker_slot);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(60));
+                        ready.store(true, Ordering::Release);
+                        if let Some(w) = waker_slot.lock().unwrap().take() {
+                            w.wake();
+                        }
+                    });
+                }
+                std::task::Poll::Pending
+            }
+        }
+
+        Box::pin(DelayFuture {
+            id,
+            started: false,
+            ready: Arc::new(AtomicBool::new(false)),
+            waker_slot: Arc::new(std::sync::Mutex::new(None)),
+            in_flight,
+            peak,
+        })
+    }
+}
+
+#[test]
+fn test_v0153_wave3_concurrent_async_ext_mocks_before_ocap_and_fs_hints() {
+    // 1. #238: Promise.all over async host extensions polls concurrently (peak in_flight >= 2)
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let peak_in_flight = Arc::new(AtomicUsize::new(0));
+    let registry = ExtensionRegistry::new().with(Arc::new(ConcurrentAsyncExt {
+        in_flight: Arc::clone(&in_flight),
+        peak_in_flight: Arc::clone(&peak_in_flight),
+    }));
+    let bc_ext = compile_source_to_bytecode(
+        r#"
+        const res = await Promise.all([
+            Slice.ext.conc.delay(1),
+            Slice.ext.conc.delay(2),
+            Slice.ext.conc.delay(3),
+        ]);
+        JSON.stringify(res);
+        "#,
+    );
+    let mut iso_ext = SliceIsolate::spawn_with_extensions(
+        "v0153-w3-conc-ext",
+        10,
+        CapabilityToken::pure_compute().with_extension("conc"),
+        10_000_000,
+        16 * 1024 * 1024,
+        registry,
+    );
+    let m_ext = iso_ext.execute_bytecode(&bc_ext, None).unwrap();
+    assert_eq!(m_ext.return_value, "[10,20,30]");
+    assert!(
+        peak_in_flight.load(Ordering::Acquire) >= 2,
+        "expected concurrent polling of async host extensions (peak >= 2), got {}",
+        peak_in_flight.load(Ordering::Acquire)
+    );
+
+    // 2. #244: In-memory mocks work under pure_compute() (no allow_net), while unmocked calls still fail OCap
+    let bc_mocks = compile_source_to_bytecode(
+        r#"
+        const net = require("node:net");
+        const dgram = require("node:dgram");
+
+        Slice.mockFetch("https://api.offline.test/ok", { status: 200, body: "mock-ok" });
+        const fRes = await fetch("https://api.offline.test/ok");
+        const fText = await fRes.text();
+
+        let unmockedErr = "";
+        try {
+            await fetch("https://api.offline.test/miss");
+        } catch (e) {
+            unmockedErr = String(e && e.message ? e.message : e);
+        }
+
+        Slice.mockWebSocket("wss://ws.offline.test/chat", "echo");
+        const wsEcho = await new Promise((resolve, reject) => {
+            const ws = new WebSocket("wss://ws.offline.test/chat");
+            ws.onopen = () => ws.send("ping-w3");
+            ws.onmessage = (ev) => { ws.close(); resolve(ev.data); };
+            ws.onerror = (err) => reject(err);
+        });
+
+        Slice.mockSocket("db.offline.test:5432", "banner:READY");
+        const tcpData = await new Promise((resolve, reject) => {
+            const s = net.connect(5432, "db.offline.test");
+            s.on("data", (chunk) => { s.destroy(); resolve(chunk.toString("utf8")); });
+            s.on("error", reject);
+        });
+
+        Slice.mockSocket("udp://dns.offline.test:53", "echo");
+        const udpData = await new Promise((resolve, reject) => {
+            const u = dgram.createSocket("udp4");
+            u.on("message", (msg) => { u.close(); resolve(msg.toString("utf8")); });
+            u.on("error", reject);
+            u.send("udp-ok", 53, "dns.offline.test");
+        });
+
+        JSON.stringify({ fText, unmockedBlocked: unmockedErr.includes("lacks outbound network authority"), wsEcho, tcpData, udpData });
+        "#,
+    );
+    let mut iso_mocks = SliceIsolate::spawn(
+        "v0153-w3-mocks",
+        11,
+        CapabilityToken::pure_compute(),
+        10_000_000,
+        16 * 1024 * 1024,
+    );
+    let m_mocks = iso_mocks.execute_bytecode(&bc_mocks, None).unwrap();
+    let v_mocks: serde_json::Value = serde_json::from_str(&m_mocks.return_value).unwrap();
+    assert_eq!(v_mocks["fText"], "mock-ok");
+    assert_eq!(v_mocks["unmockedBlocked"], true);
+    assert_eq!(v_mocks["wsEcho"], "ping-w3");
+    assert_eq!(v_mocks["tcpData"], "READY");
+    assert_eq!(v_mocks["udpData"], "udp-ok");
+
+    // Ring 4 Egress DLP still blocks mocked fetch when a guarded secret is in the body
+    let bc_dlp = compile_source_to_bytecode(
+        r#"
+        Slice.mockFetch("https://api.offline.test/dlp", { status: 200, body: "ok" });
+        await fetch("https://api.offline.test/dlp", { method: "POST", body: "sk_live_w3_mock_dlp_secret" });
+        "#,
+    );
+    let mut iso_dlp = SliceIsolate::spawn(
+        "v0153-w3-mock-dlp",
+        12,
+        CapabilityToken::pure_compute(),
+        10_000_000,
+        16 * 1024 * 1024,
+    );
+    iso_dlp
+        .egress_audit_secrets
+        .push("sk_live_w3_mock_dlp_secret".to_string());
+    let dlp_err = iso_dlp.execute_bytecode(&bc_dlp, None).unwrap_err();
+    assert!(
+        matches!(dlp_err, SandboxViolation::EgressSecretLeakBlocked { .. }),
+        "expected EgressSecretLeakBlocked even on mocked fetch, got {dlp_err:?}"
+    );
+
+    // 3. #247: ERR_SLICE_FS_DENIED appends granted-prefix hints only when FS grants exist
+    let bc_fs = compile_source_to_bytecode(
+        r#"
+        const fs = require("node:fs");
+        try {
+            fs.writeFileSync("/etc/passwd", "x");
+            "UNEXPECTED";
+        } catch (e) {
+            e.code + "|" + e.message;
+        }
+        "#,
+    );
+    let mut iso_fs_granted = SliceIsolate::spawn(
+        "v0153-w3-fs-hint",
+        13,
+        CapabilityToken::pure_compute().with_write_prefix("/tmp"),
+        5_000_000,
+        16 * 1024 * 1024,
+    );
+    let m_fs_granted = iso_fs_granted.execute_bytecode(&bc_fs, None).unwrap();
+    assert!(
+        m_fs_granted
+            .return_value
+            .starts_with("ERR_SLICE_FS_DENIED|")
+            && m_fs_granted.return_value.contains("(writable here: /tmp)"),
+        "expected writable hint when grant exists, got: {:?}",
+        m_fs_granted.return_value
+    );
+
+    let mut iso_fs_none = SliceIsolate::spawn(
+        "v0153-w3-fs-no-hint",
+        14,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        16 * 1024 * 1024,
+    );
+    let m_fs_none = iso_fs_none.execute_bytecode(&bc_fs, None).unwrap();
+    assert!(
+        m_fs_none.return_value.starts_with("ERR_SLICE_FS_DENIED|")
+            && !m_fs_none.return_value.contains("writable here"),
+        "expected no writable hint under pure_compute, got: {:?}",
+        m_fs_none.return_value
     );
 }

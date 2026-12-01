@@ -305,6 +305,67 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn format_mcp_grant_list(items: &[String]) -> String {
+    if items.is_empty() {
+        "none".to_string()
+    } else {
+        items.join(", ")
+    }
+}
+
+fn build_mcp_instructions(isolate: &SliceIsolate) -> String {
+    let caps = &isolate.compartment.capabilities;
+    let mut net_hosts: Vec<String> = caps.allowed_net_hosts.iter().cloned().collect();
+    net_hosts.sort();
+    let mut env_keys: Vec<String> = caps.allowed_env_keys.keys().cloned().collect();
+    env_keys.sort();
+    let mut read_paths = caps.allowed_read_prefixes.clone();
+    read_paths.sort();
+    let mut write_paths = caps.allowed_write_prefixes.clone();
+    write_paths.sort();
+    let mut vmounts = caps.virtual_mounts.clone();
+    vmounts.sort();
+
+    let timeout_desc = match isolate.max_wall_clock_ms {
+        Some(ms) => format!("{ms}ms"),
+        None => "unbounded".to_string(),
+    };
+
+    format!(
+        "Slice is a deny-by-default TypeScript/JavaScript sandbox.\n\
+         - Execution: pass TypeScript or JavaScript in `slice_eval_ts`. Top-level `await` and final-expression return values are supported; stdout from `console.log` is returned alongside the result.\n\
+         - Modules: Node built-ins (`node:fs`, `node:path`, `node:crypto`, `node:buffer`, `node:url`, `node:os`, `node:util`, `node:events`, `node:stream`, `node:http`, `node:zlib`, `node:net`, `node:dgram`, `node:tls`, `node:dns`, `node:timers`, `node:async_hooks`, `node:worker_threads`, `node:module`, `node:process`, `node:assert`, `node:querystring`, `node:string_decoder`, `node:test`, `node:perf_hooks`, `node:child_process`) and Web APIs (`fetch`, `Request`, `Response`, `Headers`, `URL`, `WebSocket`, `crypto.subtle`, `TextEncoder`, `ReadableStream`) are built in. Third-party npm packages are not preinstalled.\n\
+         - Persistence & rollback: `Slice.kv` (also via `slice_kv_get`/`slice_kv_set`) and `slice_checkpoint` persist across calls in this session. Pass `artifacts: true` on `slice_eval_ts` to mount an empty in-memory `/artifacts` directory whose files are returned as MCP content blocks.\n\
+         - Active session ceilings: fuel={}, memory={} bytes, timeout={}.\n\
+         - Active session grants (per-call options can only narrow, never expand): read=[{}], write=[{}], virtualMounts=[{}], net=[{}], env=[{}], exec=[{}], ext=[{}], checkpoints={}.\n\
+         - Read `slice://types/slice.d.ts` for exact TypeScript globals and `slice://docs/sandbox` for runtime examples.",
+        isolate.compartment.fuel_limit,
+        isolate.compartment.memory_limit_bytes,
+        timeout_desc,
+        format_mcp_grant_list(&read_paths),
+        format_mcp_grant_list(&write_paths),
+        format_mcp_grant_list(&vmounts),
+        format_mcp_grant_list(&net_hosts),
+        format_mcp_grant_list(&env_keys),
+        format_mcp_grant_list(&caps.allowed_exec_binaries),
+        format_mcp_grant_list(&caps.allowed_extensions),
+        caps.allow_checkpoints,
+    )
+}
+
+fn build_mcp_sandbox_docs(isolate: &SliceIsolate) -> String {
+    format!(
+        "# Slice Sandbox Reference\n\n\
+         {}\n\n\
+         ## Quick Patterns\n\n\
+         - Return a value: the last expression (including `try/catch`, `if/else`, loops, and top-level `await`) is returned in `value`.\n\
+         - Write downloadable files: call `slice_eval_ts` with `\"artifacts\": true` and write files under `/artifacts/...` with `node:fs` (`fs.writeFileSync(\"/artifacts/report.json\", ...)`).\n\
+         - Offline testing: `Slice.mockFetch(url, {{ status, body, headers }})`, `Slice.mockWebSocket(...)`, and `Slice.mockSocket(...)` work without network grants.\n\
+         - Checkpoints: call `slice_checkpoint` with `action: \"checkpoint\"` before speculative mutations, and `action: \"restore\"` with `snapshot_id` to roll back `node:fs` VFS and `Slice.kv`.\n",
+        build_mcp_instructions(isolate)
+    )
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn handle_mcp_jsonrpc_line(line: &str, isolate: &mut SliceIsolate) -> Option<String> {
     handle_mcp_jsonrpc_line_with_artifacts_dir(line, isolate, None)
@@ -356,71 +417,123 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
                 "version": env!("CARGO_PKG_VERSION")
             },
             "capabilities": {
-                "tools": {}
-            }
+                "tools": {},
+                "resources": {}
+            },
+            "instructions": build_mcp_instructions(isolate)
         }),
         "ping" => serde_json::json!({}),
+        "resources/list" => serde_json::json!({
+            "resources": [
+                {
+                    "uri": "slice://types/slice.d.ts",
+                    "name": "Slice Ambient TypeScript Declarations",
+                    "description": "TypeScript declarations for global Slice.*, WinterTC, and sandbox APIs",
+                    "mimeType": "text/typescript"
+                },
+                {
+                    "uri": "slice://docs/sandbox",
+                    "name": "Slice Sandbox Capabilities and Usage Guide",
+                    "description": "Active session grants, built-in modules, artifacts, mocking, and checkpoint patterns",
+                    "mimeType": "text/markdown"
+                }
+            ]
+        }),
+        "resources/read" => {
+            let uri = parsed
+                .get("params")
+                .and_then(|p| p.get("uri"))
+                .and_then(|u| u.as_str())
+                .unwrap_or("");
+            match uri {
+                "slice://types/slice.d.ts" => serde_json::json!({
+                    "contents": [{
+                        "uri": "slice://types/slice.d.ts",
+                        "mimeType": "text/typescript",
+                        "text": crate::commands::init_templates::DEFAULT_SLICE_D_TS
+                    }]
+                }),
+                "slice://docs/sandbox" => serde_json::json!({
+                    "contents": [{
+                        "uri": "slice://docs/sandbox",
+                        "mimeType": "text/markdown",
+                        "text": build_mcp_sandbox_docs(isolate)
+                    }]
+                }),
+                _ => {
+                    return Some(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32602, "message": format!("Unknown MCP resource URI: {}", uri) }
+                        })
+                        .to_string(),
+                    );
+                }
+            }
+        }
         "tools/list" => serde_json::json!({
             "tools": [
                 {
                     "name": "slice_eval_ts",
-                    "description": "Execute untrusted TypeScript/JavaScript inside a sub-microsecond OCap/SES Slice MicroVM sandbox",
+                    "description": "Run TypeScript or JavaScript in an isolated sandbox with Node built-ins, Web APIs, top-level await, and deny-by-default permissions. Returns the last expression value, captured stdout, and optional /artifacts files.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "code": { "type": "string", "description": "TypeScript or JavaScript source code to evaluate" },
-                            "fuel": { "type": "integer", "description": "Optional CPU instruction fuel budget, attenuated against the server --fuel ceiling" },
-                            "memory": { "type": "integer", "description": "Optional memory ceiling in bytes, attenuated against the server --memory ceiling" },
-                            "memoryBytes": { "type": "integer", "description": "Optional memory ceiling in bytes (alias for memory), attenuated against the server --memory ceiling" },
-                            "allowRead": { "type": ["string", "array"], "description": "Optional allowed VFS read prefix(es) attenuated against server grants" },
-                            "allowWrite": { "type": ["string", "array"], "description": "Optional allowed VFS write prefix(es) attenuated against server grants" },
-                            "virtualMounts": { "type": ["string", "array"], "description": "Optional virtual-only in-memory VFS mount prefix(es) attenuated against server grants" },
-                            "artifacts": { "type": "boolean", "description": "When true, mounts an empty in-memory virtual /artifacts directory and returns files written there as MCP image/resource/resource_link content blocks (Ring 4 DLP scanned)" },
-                            "allowNet": { "type": ["string", "array"], "description": "Optional allowed network host(s) attenuated against server grants" },
-                            "allowPrivateNetworks": { "type": "boolean", "description": "Optional opt-in for DNS hostnames resolving to private/loopback IPs (attenuated against server --allow-private-networks; cloud metadata remains unconditionally blocked)" },
-                            "allowExec": { "type": ["string", "array"], "description": "Optional allowed subprocess binary(ies) attenuated against server grants" },
-                            "allowExt": { "type": ["string", "array"], "description": "Optional allowed host extension(s) or method(s) (e.g. 'store' or 'store.get') attenuated against server grants" },
-                            "allowEnv": { "type": ["string", "array"], "description": "Optional allowed environment variable key(s) attenuated against server grants" },
-                            "auditSecret": { "type": ["string", "array"], "description": "Optional secret(s) to guard against egress leakage" },
-                            "auditSecrets": { "type": ["string", "array"], "description": "Optional array of secrets to guard against egress leakage" },
-                            "deterministicSeed": { "type": "integer", "description": "Optional deterministic seed for Math.random() and Date.now()" },
-                            "checkpoints": { "type": "boolean", "description": "Whether guest Slice.checkpoint() / Slice.restore() calls are allowed (attenuated against server grants)" },
-                            "maxCheckpoints": { "type": "integer", "description": "Maximum number of guest checkpoints allowed during evaluation (attenuated against remaining server --max-checkpoints quota)" }
+                            "code": { "type": "string", "description": "TypeScript or JavaScript code to run (supports top-level await and returns the final expression value)" },
+                            "fuel": { "type": "integer", "description": "Optional CPU fuel limit for this call (capped by the server --fuel ceiling)" },
+                            "memory": { "type": "integer", "description": "Optional memory limit in bytes for this call (capped by the server --memory ceiling)" },
+                            "memoryBytes": { "type": "integer", "description": "Optional memory limit in bytes (alias for memory, capped by the server --memory ceiling)" },
+                            "timeoutMs": { "type": "integer", "description": "Optional wall-clock timeout in milliseconds for this call (capped by the server timeout ceiling)" },
+                            "allowRead": { "type": ["string", "array"], "description": "Optional readable path prefix(es) for this call (must be a subset of server grants)" },
+                            "allowWrite": { "type": ["string", "array"], "description": "Optional writable path prefix(es) for this call (must be a subset of server grants)" },
+                            "virtualMounts": { "type": ["string", "array"], "description": "Optional in-memory virtual directory prefix(es) for this call (must be a subset of server grants)" },
+                            "artifacts": { "type": "boolean", "description": "When true, mounts an empty in-memory /artifacts directory and returns files written there as MCP image/resource content blocks" },
+                            "allowNet": { "type": ["string", "array"], "description": "Optional allowed outbound host(s) for this call (must be a subset of server grants; Slice.mockFetch works without network grants)" },
+                            "allowPrivateNetworks": { "type": "boolean", "description": "Optional opt-in for DNS hostnames resolving to private/loopback IPs (must also be enabled on the server; cloud metadata IPs are always blocked)" },
+                            "allowExec": { "type": ["string", "array"], "description": "Optional allowed subprocess binary name(s) (must be a subset of server grants)" },
+                            "allowExt": { "type": ["string", "array"], "description": "Optional allowed host extension(s) or method(s) such as 'store' or 'store.get' (must be a subset of server grants)" },
+                            "allowEnv": { "type": ["string", "array"], "description": "Optional allowed environment variable key(s) (must be a subset of server grants)" },
+                            "auditSecret": { "type": ["string", "array"], "description": "Optional secret value(s) to block from appearing in outputs or outbound requests" },
+                            "auditSecrets": { "type": ["string", "array"], "description": "Optional list of secret values to block from appearing in outputs or outbound requests" },
+                            "deterministicSeed": { "type": "integer", "description": "Optional integer seed for deterministic Math.random(), Date.now(), and virtual timer execution" },
+                            "checkpoints": { "type": "boolean", "description": "Whether code may call Slice.checkpoint() / Slice.restore() (must also be enabled on the server)" },
+                            "maxCheckpoints": { "type": "integer", "description": "Maximum number of guest checkpoints allowed during this call (capped by remaining server quota)" }
                         },
                         "required": ["code"]
                     }
                 },
                 {
                     "name": "slice_kv_get",
-                    "description": "Read a key from the zero-copy sharded Slice.kv store",
+                    "description": "Read a string value by key from the session's persistent in-memory key-value store (shared with Slice.kv in slice_eval_ts).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "key": { "type": "string" }
+                            "key": { "type": "string", "description": "Key to read from Slice.kv" }
                         },
                         "required": ["key"]
                     }
                 },
                 {
                     "name": "slice_kv_set",
-                    "description": "Write a key-value pair to the zero-copy sharded Slice.kv store",
+                    "description": "Store a string value by key in the session's persistent in-memory key-value store (shared with Slice.kv in slice_eval_ts).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "key": { "type": "string" },
-                            "value": { "type": "string" }
+                            "key": { "type": "string", "description": "Key to write in Slice.kv" },
+                            "value": { "type": "string", "description": "String value to store" }
                         },
                         "required": ["key", "value"]
                     }
                 },
                 {
                     "name": "slice_checkpoint",
-                    "description": "Create or restore an in-memory VFS + KV state snapshot for Tree-of-Thought branching",
+                    "description": "Save or restore an instant in-memory snapshot of the session's virtual filesystem and Slice.kv state so speculative changes can be rolled back.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "action": { "type": "string", "enum": ["checkpoint", "restore"] },
-                            "snapshot_id": { "type": "integer" }
+                            "action": { "type": "string", "enum": ["checkpoint", "restore"], "description": "Use 'checkpoint' to capture a snapshot ID or 'restore' to roll back to snapshot_id" },
+                            "snapshot_id": { "type": "integer", "description": "Snapshot ID returned by a prior 'checkpoint' call (required when action is 'restore')" }
                         },
                         "required": ["action"]
                     }

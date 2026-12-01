@@ -23,8 +23,8 @@ pub(crate) use process_and_errors::{
     finalize_and_reset_process_state, handle_uncaught_js_error, is_boa_runtime_limit_error,
 };
 pub(crate) use timers_and_state::{
-    SavedEventLoopSnapshot, cancel_timer, clear_event_loop_state, has_pending_event_loop_work,
-    refresh_timer, restore_event_loop_state, save_and_reset_event_loop_state, schedule_immediate,
-    schedule_timer, set_timer_ref,
+    PendingExtCall, SavedEventLoopSnapshot, cancel_timer, clear_event_loop_state,
+    enqueue_pending_ext_call, has_pending_event_loop_work, refresh_timer, restore_event_loop_state,
+    save_and_reset_event_loop_state, schedule_immediate, schedule_timer, set_timer_ref,
 };
 pub use timers_and_state::{reset_virtual_time_warped_ms, virtual_time_warped_ms};

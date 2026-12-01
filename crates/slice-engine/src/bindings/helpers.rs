@@ -642,6 +642,54 @@ pub(crate) fn register_immutable_host_fn(
     let _ = ctx.register_global_property(name, fn_obj, boa_engine::property::Attribute::empty());
 }
 
+/// Appends a concise granted-prefix hint (`(writable here: ...)` or `(readable here: ...)`) to
+/// `ERR_SLICE_FS_DENIED` messages when the active isolate actually holds non-empty FS grants,
+/// leaving zero-grant pure-compute denial messages unchanged (`#247`).
+#[cold]
+fn format_fs_denial_with_grants(msg: &str) -> std::borrow::Cow<'_, str> {
+    let is_write = msg.contains("write")
+        || msg.contains("create")
+        || msg.contains("delete")
+        || msg.contains("remove")
+        || msg.contains("rename")
+        || msg.contains("chmod")
+        || msg.contains("truncate")
+        || msg.contains("symlink")
+        || msg.contains("link")
+        || msg.contains("mkdir")
+        || msg.contains("mkdtemp")
+        || msg.contains("utimes");
+    let prefixes: Vec<String> = crate::boa_realm::BOA_ACTIVE_CAPS.with(|c| {
+        let caps = c.borrow();
+        let primary = if is_write {
+            &caps.write_prefixes
+        } else {
+            &caps.read_prefixes
+        };
+        if primary.is_empty() && caps.virtual_mounts.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = Vec::with_capacity(primary.len() + caps.virtual_mounts.len());
+        for p in primary.iter().chain(caps.virtual_mounts.iter()) {
+            if !p.is_empty() && !out.iter().any(|existing| existing == p) {
+                out.push(p.clone());
+            }
+        }
+        out.sort();
+        out
+    });
+    if prefixes.is_empty() {
+        std::borrow::Cow::Borrowed(msg)
+    } else {
+        let label = if is_write {
+            "writable here"
+        } else {
+            "readable here"
+        };
+        std::borrow::Cow::Owned(format!("{msg} ({label}: {})", prefixes.join(", ")))
+    }
+}
+
 /// Builds a catchable JS `Error` with a stable `err.code` property (such as `ERR_SLICE_FS_DENIED`,
 /// `ERR_SLICE_NET_DENIED`, `ERR_SLICE_EXEC_DENIED`, `ERR_SLICE_ENV_DENIED`, or
 /// `ERR_SLICE_CHECKPOINT_DENIED`) for OCap capability denials (`#179`).
@@ -654,8 +702,15 @@ pub(crate) fn ocap_denied_js_error(
 ) -> boa_engine::JsError {
     use boa_engine::{JsNativeError, JsValue, js_string};
 
+    let raw_msg = message.as_ref();
+    let final_msg = if code == "ERR_SLICE_FS_DENIED" {
+        format_fs_denial_with_grants(raw_msg)
+    } else {
+        std::borrow::Cow::Borrowed(raw_msg)
+    };
+
     let err_obj = JsNativeError::error()
-        .with_message(message.as_ref().to_owned())
+        .with_message(final_msg.into_owned())
         .into_opaque(context);
     let _ = err_obj.set(
         js_string!("code"),
