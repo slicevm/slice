@@ -75,12 +75,26 @@ pub(super) struct CompletedAsyncFetch {
     pub(super) reused_conns: u64,
 }
 
+pub(crate) const MAX_PENDING_EXT_CALLS: usize = 64;
+
+pub(crate) struct PendingExtCall {
+    pub(crate) fut: crate::extensions::ExtFuture,
+    pub(crate) resolve_fn: JsObject,
+    pub(crate) reject_fn: JsObject,
+    pub(crate) als_snap: Option<JsValue>,
+    pub(crate) tenant_id: String,
+    pub(crate) max_result_bytes: usize,
+    pub(crate) cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) deadline: Option<(std::time::Instant, u64)>,
+}
+
 pub(super) struct EventLoopState {
     pub(super) next_timer_id: u32,
     pub(super) next_fetch_id: u32,
     pub(super) timers: Vec<ScheduledTimer>,
     pub(super) queued_fetches: Vec<QueuedAsyncFetch>,
     pub(super) in_flight_fetches: FxHashMap<u32, InFlightFetchHandle>,
+    pub(super) pending_ext_calls: Vec<PendingExtCall>,
     pub(super) fetch_tx: Sender<CompletedAsyncFetch>,
     pub(super) fetch_rx: Receiver<CompletedAsyncFetch>,
 }
@@ -94,6 +108,7 @@ impl EventLoopState {
             timers: Vec::with_capacity(16),
             queued_fetches: Vec::with_capacity(8),
             in_flight_fetches: FxHashMap::default(),
+            pending_ext_calls: Vec::new(),
             fetch_tx,
             fetch_rx,
         }
@@ -103,6 +118,13 @@ impl EventLoopState {
         self.timers.clear();
         self.queued_fetches.clear();
         self.in_flight_fetches.clear();
+        if !self.pending_ext_calls.is_empty() {
+            for call in self.pending_ext_calls.drain(..) {
+                call.cancel
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+            ACTIVE_EXT_CALLS.with(|c| c.set(0));
+        }
         while self.fetch_rx.try_recv().is_ok() {}
     }
 
@@ -115,6 +137,7 @@ impl EventLoopState {
     pub(super) fn has_pending_work(&self) -> bool {
         !self.queued_fetches.is_empty()
             || !self.in_flight_fetches.is_empty()
+            || !self.pending_ext_calls.is_empty()
             || self.timers.iter().any(|t| !t.cancelled && t.refed)
     }
 }
@@ -122,6 +145,7 @@ impl EventLoopState {
 thread_local! {
     pub(super) static EVENT_LOOP_STATE: RefCell<EventLoopState> = RefCell::new(EventLoopState::new());
     pub(super) static ACTIVE_ASYNC_ITEMS: Cell<u32> = const { Cell::new(0) };
+    pub(super) static ACTIVE_EXT_CALLS: Cell<u32> = const { Cell::new(0) };
     static VIRTUAL_TIME_WARPED_MS: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -155,24 +179,28 @@ pub(crate) fn has_pending_event_loop_work() -> bool {
 pub(crate) struct SavedEventLoopSnapshot {
     state: EventLoopState,
     active_items: u32,
+    active_ext_calls: u32,
 }
 
 pub(crate) fn save_and_reset_event_loop_state() -> Option<SavedEventLoopSnapshot> {
     let active_items = ACTIVE_ASYNC_ITEMS.with(|c| c.replace(0));
+    let active_ext_calls = ACTIVE_EXT_CALLS.with(|c| c.replace(0));
     EVENT_LOOP_STATE.with(|st| {
-        if active_items == 0 && !st.borrow().has_pending_work() {
+        if active_items == 0 && active_ext_calls == 0 && !st.borrow().has_pending_work() {
             return None;
         }
         let state = std::mem::replace(&mut *st.borrow_mut(), EventLoopState::new());
         Some(SavedEventLoopSnapshot {
             state,
             active_items,
+            active_ext_calls,
         })
     })
 }
 
 pub(crate) fn restore_event_loop_state(saved: SavedEventLoopSnapshot) {
     ACTIVE_ASYNC_ITEMS.with(|c| c.set(saved.active_items));
+    ACTIVE_EXT_CALLS.with(|c| c.set(saved.active_ext_calls));
     EVENT_LOOP_STATE.with(|st| *st.borrow_mut() = saved.state);
 }
 
@@ -193,6 +221,22 @@ pub(crate) fn clear_event_loop_state() {
     if (dirty & DIRTY_SOCKETS) != 0 {
         crate::sockets::close_all_active_sockets();
     }
+}
+
+pub(crate) fn enqueue_pending_ext_call(call: PendingExtCall) -> Result<(), &'static str> {
+    EVENT_LOOP_STATE.with(|st| {
+        let mut loop_st = st.borrow_mut();
+        if loop_st.pending_ext_calls.len() >= MAX_PENDING_EXT_CALLS {
+            call.cancel
+                .store(true, std::sync::atomic::Ordering::Release);
+            return Err("Too many concurrent async host extension calls (max 64)");
+        }
+        loop_st.pending_ext_calls.push(call);
+        BOA_DIRTY_SUBSYSTEMS.with(|d| d.set(d.get() | DIRTY_EVENT_LOOP));
+        ACTIVE_ASYNC_ITEMS.with(|c| c.set(c.get().saturating_add(1)));
+        ACTIVE_EXT_CALLS.with(|c| c.set(loop_st.pending_ext_calls.len() as u32));
+        Ok(())
+    })
 }
 
 pub(crate) fn schedule_timer(

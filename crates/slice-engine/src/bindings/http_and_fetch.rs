@@ -9,10 +9,7 @@ use crate::boa_realm::{
     BOA_HTTP_RES, BOA_WS_UPGRADED, DIRTY_FETCH_MOCK, mark_subsystem_dirty,
 };
 use crate::event_loop::enqueue_async_fetch;
-use crate::outbound_http::{
-    check_boa_outbound_fetch_ocap_and_dlp, execute_outbound_fetch_with_redirects,
-    parse_outbound_http_url,
-};
+use crate::outbound_http::{execute_outbound_fetch_with_redirects, parse_outbound_http_url};
 use crate::state_and_kv::{edge_kv_get, edge_kv_set, verify_egress_secrets_slice};
 
 pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context) {
@@ -488,12 +485,16 @@ fn preflight_outbound_fetch(
         return Ok(OutboundFetchPreflight::ImmediateJson(err_json));
     };
 
-    if let Err(err_msg) = check_boa_outbound_fetch_ocap_and_dlp(&parts, &url, &headers_json, &body)
+    // 1. Ring 4 Egress DLP always runs first, even for in-memory mocks/cassettes.
+    if let Err(err_msg) =
+        crate::outbound_http::check_boa_outbound_fetch_dlp(&url, &headers_json, &body)
     {
         let err_json = serde_json::json!({ "__error": err_msg }).to_string();
         return Ok(OutboundFetchPreflight::ImmediateJson(err_json));
     }
 
+    // 2. Check in-memory mocks and recorded cassettes before network OCap (`#244`):
+    //    mock hits perform zero network I/O or DNS resolution.
     let method_url_key = format!("{} {}", method, url);
     if let Some(mock_json) = BOA_FETCH_MOCKS.with(|m| {
         let map = m.borrow();
@@ -514,6 +515,12 @@ fn preflight_outbound_fetch(
     let tenant_id = BOA_ACTIVE_TENANT.with(|t| t.borrow().clone());
     if let Some(cassette_json) = edge_kv_get(&tenant_id, &cassette_key) {
         return Ok(OutboundFetchPreflight::ImmediateJson(cassette_json));
+    }
+
+    // 3. On miss, enforce Cloud Metadata SSRF shield + OCap host allowlist before live network I/O.
+    if let Err(err_msg) = crate::outbound_http::check_boa_outbound_fetch_ocap(&parts) {
+        let err_json = serde_json::json!({ "__error": err_msg }).to_string();
+        return Ok(OutboundFetchPreflight::ImmediateJson(err_json));
     }
 
     Ok(OutboundFetchPreflight::Miss {

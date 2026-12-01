@@ -17,14 +17,14 @@ use crate::boa_realm::{
     BOA_CHECKPOINT_STATS, BOA_DET_STATE, BOA_EGRESS_SECRETS, BOA_FUEL_BUDGET,
     record_boa_ocap_denial,
 };
-use crate::extensions::{ExtCallCtx, ExtError, ExtFuture, ExtValue};
+use crate::extensions::{ExtCallCtx, ExtError, ExtValue};
 use crate::intrinsics::base64_encode;
 use crate::state_and_kv::verify_egress_secrets_slice;
 use slice_sandbox::{SandboxViolation, extension_grant_matches};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context as TaskContext, Poll, Wake, Waker};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 struct ThreadParkWaker(std::thread::Thread);
 
@@ -38,47 +38,35 @@ impl Wake for ThreadParkWaker {
     }
 }
 
-/// Polls an async extension future on the current thread while honoring both wall-clock deadline
-/// (`WallClockExceeded`) and host interrupt (`ExecutionInterrupted`).
-fn poll_ext_future_bounded(
-    mut fut: ExtFuture,
-    deadline: Option<(Instant, u64)>,
-    cancel: &Arc<AtomicBool>,
+thread_local! {
+    static THREAD_PARK_WAKER: Waker = Waker::from(Arc::new(ThreadParkWaker(std::thread::current())));
+}
+
+/// Returns a thread-local cached [`Waker`] that unparks the current isolate thread.
+#[inline]
+pub(crate) fn current_thread_park_waker() -> Waker {
+    THREAD_PARK_WAKER.with(Waker::clone)
+}
+
+/// Converts a completed host extension call result into a JS value (enforcing `max_result_bytes`,
+/// isolate memory accounting, and `ExtError::Denied` OCap error formatting).
+pub(crate) fn convert_ext_call_result(
+    call_res: Result<ExtValue, ExtError>,
     tenant_id: &str,
-) -> Result<Result<ExtValue, ExtError>, SandboxViolation> {
-    let waker = Waker::from(Arc::new(ThreadParkWaker(std::thread::current())));
-    let mut cx = TaskContext::from_waker(&waker);
-
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(SandboxViolation::ExecutionInterrupted {
-                tenant_id: tenant_id.to_string(),
-            });
-        }
-        if let Some((dl, limit_ms)) = deadline
-            && Instant::now() >= dl
-        {
-            cancel.store(true, Ordering::Release);
-            return Err(SandboxViolation::WallClockExceeded {
-                tenant_id: tenant_id.to_string(),
-                limit_ms,
-            });
-        }
-
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(res) => return Ok(res),
-            Poll::Pending => {
-                let sleep_dur = match deadline {
-                    Some((dl, _)) => dl
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(5)),
-                    None => Duration::from_millis(5),
-                };
-                if !sleep_dur.is_zero() {
-                    std::thread::park_timeout(sleep_dur);
-                }
-            }
-        }
+    max_result_bytes: usize,
+    context: &mut boa_engine::Context,
+) -> boa_engine::JsResult<boa_engine::JsValue> {
+    match call_res {
+        Ok(val) => ext_value_to_js_val(val, max_result_bytes, context),
+        Err(ExtError::Denied(denied_target)) => Err(deny_extension_ocap(
+            tenant_id.to_string(),
+            denied_target,
+            None,
+            context,
+        )),
+        Err(err) => Err(boa_engine::JsNativeError::error()
+            .with_message(err.to_string())
+            .into()),
     }
 }
 
@@ -387,44 +375,64 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
             };
 
             // 9. Execute sync or async method.
-            let call_res: Result<ExtValue, ExtError> = if method_spec.is_async {
-                let fut = ext.call_async(&call_ctx, &method_name, arg_val);
-                match poll_ext_future_bounded(fut, deadline, &cancel, &tenant_id) {
-                    Ok(res) => res,
-                    Err(violation) => {
-                        let msg = violation.to_string();
-                        record_boa_violation_once(violation);
-                        trip_isolate_oom_limits(context);
-                        return Err(boa_engine::JsNativeError::error().with_message(msg).into());
-                    }
-                }
-            } else {
-                ext.call(&call_ctx, &method_name, arg_val)
-            };
-
-            // 10. Convert result (copied + bounded + memory-charged) and wrap in Promise if async.
-            let js_outcome: boa_engine::JsResult<BoaVal> = match call_res {
-                Ok(val) => ext_value_to_js_val(val, method_spec.max_result_bytes, context),
-                Err(ExtError::Denied(denied_target)) => {
-                    Err(deny_extension_ocap(tenant_id, denied_target, None, context))
-                }
-                Err(err) => Err(boa_engine::JsNativeError::error()
-                    .with_message(err.to_string())
-                    .into()),
-            };
-
             if method_spec.is_async {
-                match js_outcome {
-                    Ok(val) => {
-                        Ok(boa_engine::object::builtins::JsPromise::resolve(val, context)?.into())
+                let mut fut = ext.call_async(&call_ctx, &method_name, arg_val);
+                let waker = current_thread_park_waker();
+                let mut cx = TaskContext::from_waker(&waker);
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(call_res) => {
+                        let js_outcome = convert_ext_call_result(
+                            call_res,
+                            &tenant_id,
+                            method_spec.max_result_bytes,
+                            context,
+                        );
+                        return match js_outcome {
+                            Ok(val) => Ok(boa_engine::object::builtins::JsPromise::resolve(
+                                val, context,
+                            )?
+                            .into()),
+                            Err(err) => Ok(boa_engine::object::builtins::JsPromise::reject(
+                                err, context,
+                            )?
+                            .into()),
+                        };
                     }
-                    Err(err) => {
-                        Ok(boa_engine::object::builtins::JsPromise::reject(err, context)?.into())
+                    Poll::Pending => {
+                        let (promise, resolvers) =
+                            boa_engine::object::builtins::JsPromise::new_pending(context);
+                        let als_snap = crate::boa_realm::BOA_ALS_ACTIVE.with(|a| {
+                            if a.get() {
+                                Some(crate::boa_realm::BOA_ALS_SNAP.with(|s| s.borrow().clone()))
+                            } else {
+                                None
+                            }
+                        });
+                        let pending = crate::event_loop::PendingExtCall {
+                            fut,
+                            resolve_fn: resolvers.resolve.into(),
+                            reject_fn: resolvers.reject.into(),
+                            als_snap,
+                            tenant_id,
+                            max_result_bytes: method_spec.max_result_bytes,
+                            cancel,
+                            deadline,
+                        };
+                        if let Err(msg) = crate::event_loop::enqueue_pending_ext_call(pending) {
+                            let err: boa_engine::JsError =
+                                boa_engine::JsNativeError::range().with_message(msg).into();
+                            return Ok(boa_engine::object::builtins::JsPromise::reject(
+                                err, context,
+                            )?
+                            .into());
+                        }
+                        return Ok(promise.into());
                     }
                 }
-            } else {
-                js_outcome
             }
+
+            let call_res = ext.call(&call_ctx, &method_name, arg_val);
+            convert_ext_call_result(call_res, &tenant_id, method_spec.max_result_bytes, context)
         }),
     );
 

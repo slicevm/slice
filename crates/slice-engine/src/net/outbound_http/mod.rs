@@ -17,7 +17,7 @@ pub use self::tls_and_pool::{
 };
 
 pub(crate) use self::ocap_and_ssrf::{
-    check_boa_outbound_fetch_ocap_and_dlp, parse_outbound_http_url,
+    check_boa_outbound_fetch_dlp, check_boa_outbound_fetch_ocap, parse_outbound_http_url,
     resolve_and_verify_ssrf_socket_addrs,
 };
 pub(crate) use self::redirects_and_proxy::execute_outbound_fetch_with_redirects;

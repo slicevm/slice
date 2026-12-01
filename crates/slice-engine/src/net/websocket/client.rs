@@ -14,9 +14,9 @@ use crate::bindings::helpers::{active_tenant_id_or_default, record_boa_violation
 use crate::boa_realm::{BOA_KV_MEM_BUDGET, DIRTY_WEBSOCKET, mark_subsystem_dirty};
 use crate::intrinsics::base64_decode;
 use crate::outbound_http::{
-    MAX_OUTBOUND_HEADER_BYTES, OutboundStream, check_boa_outbound_fetch_ocap_and_dlp,
-    dial_fresh_outbound_stream, find_http_header_end_from, is_valid_http_header_value,
-    is_valid_request_target, parse_outbound_http_url, resolve_and_verify_ssrf_socket_addrs,
+    MAX_OUTBOUND_HEADER_BYTES, OutboundStream, dial_fresh_outbound_stream,
+    find_http_header_end_from, is_valid_http_header_value, is_valid_request_target,
+    parse_outbound_http_url, resolve_and_verify_ssrf_socket_addrs,
 };
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -120,8 +120,7 @@ pub(crate) fn ws_client_connect(raw_url: &str, protocols: &str) -> Result<String
         return Err("InvalidWebSocketHandshake: CRLF or control character blocked".to_string());
     }
 
-    let explicit_host_grant =
-        check_boa_outbound_fetch_ocap_and_dlp(&parts, raw_url, protocols, b"")?;
+    crate::outbound_http::check_boa_outbound_fetch_dlp(raw_url, protocols, b"")?;
 
     let matched_mock = BOA_WS_MOCKS.with(|m| {
         let map = m.borrow();
@@ -136,14 +135,13 @@ pub(crate) fn ws_client_connect(raw_url: &str, protocols: &str) -> Result<String
         None
     });
 
-    let ws_id = NEXT_CLIENT_WS_ID.with(|c| {
-        let id = c.get();
-        c.set(id.wrapping_add(1).max(1));
-        id
-    });
-    mark_subsystem_dirty(DIRTY_WEBSOCKET);
-
     if let Some(mock_mode) = matched_mock {
+        let ws_id = NEXT_CLIENT_WS_ID.with(|c| {
+            let id = c.get();
+            c.set(id.wrapping_add(1).max(1));
+            id
+        });
+        mark_subsystem_dirty(DIRTY_WEBSOCKET);
         let selected_proto = protocols.split(',').next().unwrap_or("").trim().to_string();
         CLIENT_WEBSOCKETS.with(|map| {
             map.borrow_mut().insert(
@@ -167,6 +165,14 @@ pub(crate) fn ws_client_connect(raw_url: &str, protocols: &str) -> Result<String
         })
         .map_err(|e| e.to_string());
     }
+
+    let explicit_host_grant = crate::outbound_http::check_boa_outbound_fetch_ocap(&parts)?;
+    let ws_id = NEXT_CLIENT_WS_ID.with(|c| {
+        let id = c.get();
+        c.set(id.wrapping_add(1).max(1));
+        id
+    });
+    mark_subsystem_dirty(DIRTY_WEBSOCKET);
 
     let verified_addrs = resolve_and_verify_ssrf_socket_addrs(&parts, explicit_host_grant)?;
     let mut stream = dial_fresh_outbound_stream(&parts, &verified_addrs)?;

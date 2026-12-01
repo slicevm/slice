@@ -109,7 +109,6 @@ fn sync_mock_socket_rx_budget(sock: &mut ActiveTcpSocket, new_rx_len: usize) -> 
 
 /// Connects a TCP or TLS socket (`tls_mode` = `"off"` | `"on"` | `"starttls"`).
 pub fn tcp_socket_connect(host: &str, port: u16, tls_mode: &str) -> Result<String, String> {
-    let explicit_grant = verify_raw_socket_ocap(host, port)?;
     let host_trimmed = host.trim();
     let is_tls = tls_mode.eq_ignore_ascii_case("on");
     let parts = make_socket_url_parts(host_trimmed, port, is_tls);
@@ -158,6 +157,7 @@ pub fn tcp_socket_connect(host: &str, port: u16, tls_mode: &str) -> Result<Strin
         .to_string());
     }
 
+    let explicit_grant = verify_raw_socket_ocap(host, port)?;
     let verified_addrs = resolve_and_verify_ssrf_socket_addrs(&parts, explicit_grant)?;
     let stream = dial_fresh_outbound_stream(&parts, &verified_addrs)?;
 

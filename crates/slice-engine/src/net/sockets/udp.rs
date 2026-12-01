@@ -16,6 +16,7 @@ use std::time::Duration;
 
 enum UdpSocketBackend {
     Live(UdpSocket),
+    Mock,
 }
 
 struct ActiveUdpSocket {
@@ -56,6 +57,25 @@ pub fn udp_socket_bind(family: &str, address: &str, port: u16) -> Result<String,
             check_net_host_grant(&set, &clean_bind_host, port, true).0
         });
     if !bind_permitted {
+        let has_socket_mocks = port == 0 && BOA_SOCKET_MOCKS.with(|m| !m.borrow().is_empty());
+        if has_socket_mocks {
+            let id = next_socket_handle_id()?;
+            UDP_SOCKET_TABLE.with(|u| {
+                u.borrow_mut().insert(
+                    id,
+                    ActiveUdpSocket {
+                        backend: UdpSocketBackend::Mock,
+                    },
+                );
+            });
+            return Ok(serde_json::json!({
+                "id": id,
+                "address": if is_v6 { "::1" } else { "127.0.0.1" },
+                "port": 50000 + (id as u16),
+                "family": if is_v6 { "IPv6" } else { "IPv4" }
+            })
+            .to_string());
+        }
         let tenant_id = BOA_ACTIVE_TENANT.with(|t| t.borrow().clone());
         let violation = SandboxViolation::NetAccessDenied {
             tenant_id,
@@ -102,14 +122,13 @@ pub fn udp_socket_bind(family: &str, address: &str, port: u16) -> Result<String,
     .to_string())
 }
 
-/// Sends a raw byte slice as a UDP datagram to `host:port` after OCap, SSRF, and Outbound Egress DLP checks.
+/// Sends a raw byte slice as a UDP datagram to `host:port` after DLP, mock lookup, and (on miss) OCap + SSRF checks.
 pub fn udp_socket_send_bytes(
     id: u32,
     payload: &[u8],
     host: &str,
     port: u16,
 ) -> Result<String, String> {
-    let explicit_grant = verify_raw_socket_ocap(host, port)?;
     if payload.len() > 65_507 {
         return Err(format!(
             "UdpSendError: Datagram size ({} bytes) exceeds 65507-byte UDP limit",
@@ -132,6 +151,32 @@ pub fn udp_socket_send_bytes(
             .cloned()
     });
 
+    if let Some(mock_spec) = mock_spec_opt {
+        return UDP_SOCKET_TABLE.with(|u| {
+            let table = u.borrow();
+            if !table.contains_key(&id) {
+                return Err(format!(
+                    "SocketError: Invalid or closed UDP socket id {}",
+                    id
+                ));
+            }
+            let reply = generate_mock_tcp_reply(&mock_spec, payload);
+            let reply_b64 = base64_encode(&reply, false);
+            Ok(serde_json::json!({
+                "bytesSent": payload.len(),
+                "replies": [{
+                    "dataBase64": reply_b64,
+                    "size": reply.len(),
+                    "address": "127.0.0.1",
+                    "port": port,
+                    "family": "IPv4"
+                }]
+            })
+            .to_string())
+        });
+    }
+
+    let explicit_grant = verify_raw_socket_ocap(host, port)?;
     let addrs = resolve_and_verify_ssrf_socket_addrs(&parts, explicit_grant)?;
     let target_addr: SocketAddr = addrs[0];
 
@@ -140,22 +185,6 @@ pub fn udp_socket_send_bytes(
         let sock_entry = table
             .get_mut(&id)
             .ok_or_else(|| format!("SocketError: Invalid or closed UDP socket id {}", id))?;
-
-        if let Some(mock_spec) = mock_spec_opt {
-            let reply = generate_mock_tcp_reply(&mock_spec, payload);
-            let reply_b64 = base64_encode(&reply, false);
-            return Ok(serde_json::json!({
-                "bytesSent": payload.len(),
-                "replies": [{
-                    "dataBase64": reply_b64,
-                    "size": reply.len(),
-                    "address": target_addr.ip().to_string(),
-                    "port": target_addr.port(),
-                    "family": if target_addr.is_ipv6() { "IPv6" } else { "IPv4" }
-                }]
-            })
-            .to_string());
-        }
 
         match &mut sock_entry.backend {
             UdpSocketBackend::Live(udp) => {
@@ -192,6 +221,9 @@ pub fn udp_socket_send_bytes(
                     "replies": replies
                 })
                 .to_string())
+            }
+            UdpSocketBackend::Mock => {
+                Err("UdpSendError: Mock-only UDP socket cannot send to unmocked host".to_string())
             }
         }
     })
@@ -255,6 +287,7 @@ pub fn udp_socket_recv(id: u32, timeout_ms: u64) -> Result<String, String> {
                 }
                 Ok(serde_json::json!({ "replies": replies }).to_string())
             }
+            UdpSocketBackend::Mock => Ok("{\"replies\":[]}".to_string()),
         }
     })
 }
