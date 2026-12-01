@@ -704,6 +704,15 @@
 
   var __sliceBuiltins = Object.create(null);
   const __casMiss = Symbol("cas_miss");
+  function __modNotFound(id, isEsm) {
+    var s = String(id);
+    var e = new Error(
+      "Cannot find " + (isEsm ? "package" : "module") + " '" + s +
+      "' (no node_modules in this sandbox; built-in modules: node:fs, node:path, node:crypto, node:buffer, node:url, node:util, node:events, node:stream, node:http, node:zlib, node:os, node:timers, node:assert, node:process, node:vm, node:worker_threads, slice:test)"
+    );
+    e.code = isEsm ? "ERR_MODULE_NOT_FOUND" : "MODULE_NOT_FOUND";
+    throw e;
+  }
   function __cjsRequire(id) {
     const b = __sliceBuiltins[id];
     if (b !== undefined) return b;
@@ -711,7 +720,19 @@
       const m = __hostCasRequire(id);
       if (m !== __casMiss) return m;
     }
-    return __hostLoadBuiltin(id);
+    const loaded = __hostLoadBuiltin(id);
+    if (loaded !== undefined) return loaded;
+    __modNotFound(id, false);
+  }
+  function __esmRequire(id) {
+    try {
+      return __cjsRequire(id);
+    } catch (e) {
+      if (e && e.code === "MODULE_NOT_FOUND") {
+        e.code = "ERR_MODULE_NOT_FOUND";
+      }
+      throw e;
+    }
   }
   globalThis.require = __cjsRequire;
   globalThis.escape = function(str) {
@@ -893,6 +914,7 @@
     __slice_builtins: { value: __sliceBuiltins, writable: false, enumerable: false, configurable: false },
     __slice_cas_miss: { value: __casMiss, writable: false, enumerable: false, configurable: false },
     __slice_cjs_require: { value: __cjsRequire, writable: false, enumerable: false, configurable: false },
+    __slice_esm_require: { value: __esmRequire, writable: false, enumerable: false, configurable: false },
     __slice_reg_lazy: { value: __regLazy, writable: false, enumerable: false, configurable: false },
     __slice_check_ses: { value: __checkSes, writable: false, enumerable: false, configurable: false },
     __slice_sync_process_env: { value: __syncProcessEnv, writable: false, enumerable: false, configurable: false },
