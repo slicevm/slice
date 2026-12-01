@@ -19,7 +19,7 @@ use std::path::Path;
 #[test]
 fn test_cli_security_checks_and_rss_telemetry() {
     let blocked = run_security_containment_checks().unwrap();
-    assert_eq!(blocked, 5);
+    assert_eq!(blocked, 6);
 
     let rss_kb = measure_current_process_rss_kb();
     assert!(rss_kb > 0);

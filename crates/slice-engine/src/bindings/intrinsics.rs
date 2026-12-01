@@ -15,7 +15,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_semver_valid"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -43,7 +44,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_semver_coerce"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -60,7 +62,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_semver_gt"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -85,7 +88,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_semver_satisfies"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -109,7 +113,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fast_ms"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -131,7 +136,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fast_bytes_parse"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -151,7 +157,8 @@ pub(crate) fn register_semver_and_fast_intrinsics_host_functions(ctx: &mut boa_e
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fast_bytes_format"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {

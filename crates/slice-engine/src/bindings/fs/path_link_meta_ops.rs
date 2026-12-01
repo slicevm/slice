@@ -18,7 +18,8 @@ use std::sync::Arc;
 pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_realpath_sync"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -65,7 +66,8 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_chmod_sync"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -102,7 +104,8 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_symlink_sync"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -183,7 +186,8 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_is_symlink_sync"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -219,7 +223,8 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_readlink_sync"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -299,7 +304,8 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_truncate_sync"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -395,7 +401,8 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_utimes_sync"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {

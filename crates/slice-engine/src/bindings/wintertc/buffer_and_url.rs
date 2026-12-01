@@ -31,7 +31,8 @@ pub(crate) fn register_buffer_host_functions(ctx: &mut boa_engine::Context) {
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_bytes_to_hex"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -43,7 +44,8 @@ pub(crate) fn register_buffer_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_base64_decode_bytes"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -60,7 +62,8 @@ pub(crate) fn register_buffer_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_base64_encode_bytes"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -74,7 +77,8 @@ pub(crate) fn register_buffer_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_hex_decode"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -103,7 +107,8 @@ pub(crate) fn register_url_and_usp_host_functions(ctx: &mut boa_engine::Context)
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_url_can_parse"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -124,7 +129,8 @@ pub(crate) fn register_url_and_usp_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_usp_encode"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -137,7 +143,8 @@ pub(crate) fn register_url_and_usp_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_usp_decode"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {

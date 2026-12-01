@@ -13,19 +13,26 @@ use slice_sandbox::SandboxViolation;
 pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_env_get"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
-            let key = args
-                .first()
-                .map(|v| v.to_string(context))
-                .transpose()?
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
+            let Some(key_js) = args.first().and_then(|v| v.as_string()) else {
+                return Err(boa_engine::JsNativeError::typ()
+                    .with_message("env(key): key must be a non-empty string")
+                    .into());
+            };
+            let key = key_js.to_std_string_escaped();
+            if key.is_empty() {
+                return Err(boa_engine::JsNativeError::typ()
+                    .with_message("env(key): key must be a non-empty string")
+                    .into());
+            }
             let found = BOA_ENV_MAP.with(|m| m.borrow().get(&key).cloned());
             match found {
                 Some(v) => Ok(BoaVal::from(js_string!(v))),
+                None if key == "NODE_ENV" => Ok(BoaVal::from(js_string!("production"))),
                 None => {
                     let tenant = BOA_ACTIVE_TENANT.with(|t| t.borrow().clone());
                     let violation = SandboxViolation::EnvAccessDenied {
@@ -40,7 +47,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_env_json"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -50,7 +58,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_timer_set"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -81,7 +90,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_immediate_set"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -106,7 +116,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_timer_ctl"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -131,7 +142,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_is_active"),
         0,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -148,7 +160,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_mark_wait_until"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -157,7 +170,8 @@ pub(super) fn register_env_timers_process_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_process_ctl"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {

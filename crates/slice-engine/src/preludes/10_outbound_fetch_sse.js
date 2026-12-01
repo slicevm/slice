@@ -235,15 +235,15 @@
     }
   };
 
-  if (globalThis.Slice) {
-    globalThis.Slice.streamSSE = function(src, init) {
+  if (typeof __slice_reg_lazy === "function") {
+    __slice_reg_lazy("streamSSE", function(src, init) {
       var r = Response.sse(src, init);
       var ctSse = r.headers.get("content-type") || "text/event-stream; charset=utf-8";
       __slice_http_respond(r.status, r._body || "", ctSse, "");
       return r;
-    };
-    globalThis.Slice.fetchSync = __doFetch;
-    globalThis.Slice.mockFetch = function(a, b, c) {
+    });
+    __slice_reg_lazy("fetchSync", __doFetch);
+    __slice_reg_lazy("mockFetch", function(a, b, c) {
       var m = "*", u = String(a), o = b || {};
       if (c !== undefined) {
         m = String(a).toUpperCase();
@@ -271,7 +271,7 @@
         m === "*" ? u : (m + " " + u),
         JSON.stringify(wireObj)
       );
-    };
+    });
   }
 })();
 

@@ -14,7 +14,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
     use boa_engine::object::builtins::JsArrayBuffer;
     use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_sha256"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -58,7 +59,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_hmac_sha256"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -107,7 +109,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_base64_encode"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -120,7 +123,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_base64_decode"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -137,7 +141,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_buf_to_utf8"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -149,7 +154,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_utf8_byte_len"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -267,7 +273,8 @@ pub(super) fn register_fast_codecs_and_hash_host_functions(ctx: &mut boa_engine:
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_text_encode"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {

@@ -143,7 +143,8 @@ fn build_x25519_public_json(tenant: String, pub_bytes: [u8; 32]) -> serde_json::
 pub(super) fn register_asym_import_host_function(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_asym_import"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {

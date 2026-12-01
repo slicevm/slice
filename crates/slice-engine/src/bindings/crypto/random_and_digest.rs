@@ -17,7 +17,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
     use boa_engine::builtins::typed_array::{TypedArray, TypedArrayKind};
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_random_uuid"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -34,7 +35,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_get_random_values"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -50,10 +52,7 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
             };
 
             if let Some(ta) = obj.downcast_ref::<TypedArray>() {
-                if matches!(
-                    ta.kind(),
-                    TypedArrayKind::Float32 | TypedArrayKind::Float64
-                ) {
+                if matches!(ta.kind(), TypedArrayKind::Float32 | TypedArrayKind::Float64) {
                     return Err(JsNativeError::typ()
                         .with_message(
                             "TypeMismatchError: crypto.getRandomValues requires an integer TypedArray",
@@ -114,7 +113,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_digest"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -152,7 +152,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_hmac_sign"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -218,7 +219,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_hmac_verify"),
         5,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -285,7 +287,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_timing_safe_equal"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -312,7 +315,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_random_bytes"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -335,7 +339,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_random_int"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -368,7 +373,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_digest_bytes"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -393,7 +399,8 @@ pub(super) fn register_random_and_digest_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_hmac_bytes"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {

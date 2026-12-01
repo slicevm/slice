@@ -16,7 +16,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_mock"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -40,7 +41,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_connect"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -71,7 +73,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_send"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -94,7 +97,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_poll"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -110,7 +114,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_close"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -138,7 +143,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_server_send"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -156,7 +162,8 @@ pub(crate) fn register_shard7_websocket_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ws_server_close"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {

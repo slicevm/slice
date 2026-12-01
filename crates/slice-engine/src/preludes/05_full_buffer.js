@@ -7,7 +7,12 @@
     Object.setPrototypeOf(u8, Buffer.prototype);
     return u8;
   }
-  globalThis.__slice_wrapBuf = __wrapBuf;
+  Object.defineProperty(globalThis, "__slice_wrapBuf", {
+    value: __wrapBuf,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
 
   function Buffer(arg, encOrOffset, length) {
     if (typeof arg === "number") return Buffer.alloc(arg);

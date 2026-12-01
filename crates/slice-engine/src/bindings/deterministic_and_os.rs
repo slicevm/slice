@@ -16,7 +16,8 @@ pub(crate) fn register_deterministic_host_functions(ctx: &mut boa_engine::Contex
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_det_random"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -33,7 +34,8 @@ pub(crate) fn register_deterministic_host_functions(ctx: &mut boa_engine::Contex
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_det_now"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -61,7 +63,8 @@ pub(crate) fn register_core_os_host_functions(ctx: &mut boa_engine::Context) {
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_os_platform"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -79,7 +82,8 @@ pub(crate) fn register_core_os_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_os_arch"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -108,7 +112,8 @@ pub(crate) fn register_os_host_functions(ctx: &mut boa_engine::Context) {
     {
         return;
     }
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_os_tmpdir"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -128,7 +133,8 @@ pub(crate) fn register_async_hooks_host_functions(ctx: &mut boa_engine::Context)
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_als_get"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -136,7 +142,8 @@ pub(crate) fn register_async_hooks_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_als_set"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {

@@ -17,7 +17,8 @@ use crate::intrinsics::{
 pub(super) fn register_symmetric_and_kdf_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_key_register"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -71,7 +72,8 @@ pub(super) fn register_symmetric_and_kdf_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_cipher"),
         8,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -199,7 +201,8 @@ pub(super) fn register_symmetric_and_kdf_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_kdf"),
         8,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -222,7 +225,9 @@ pub(super) fn register_symmetric_and_kdf_host_functions(ctx: &mut boa_engine::Co
             if !raw_iters_or_n.is_finite() || raw_iters_or_n < 0.0 || raw_iters_or_n.fract() != 0.0
             {
                 return Err(JsNativeError::range()
-                    .with_message("OperationError: KDF iterations/cost must be a non-negative integer")
+                    .with_message(
+                        "OperationError: KDF iterations/cost must be a non-negative integer",
+                    )
                     .into());
             }
             let iterations_or_n = if raw_iters_or_n > (usize::MAX as f64) {
@@ -235,7 +240,9 @@ pub(super) fn register_symmetric_and_kdf_host_functions(ctx: &mut boa_engine::Co
             let raw_byte_len = args.get(6).and_then(|v| v.as_number()).unwrap_or(32.0);
             if !raw_byte_len.is_finite() || raw_byte_len < 0.0 || raw_byte_len.fract() != 0.0 {
                 return Err(JsNativeError::range()
-                    .with_message("OperationError: Derived key length must be a non-negative integer")
+                    .with_message(
+                        "OperationError: Derived key length must be a non-negative integer",
+                    )
                     .into());
             }
             if raw_byte_len > 1_048_576.0 {
@@ -253,7 +260,9 @@ pub(super) fn register_symmetric_and_kdf_host_functions(ctx: &mut boa_engine::Co
                 }
                 let Ok(iters_u32) = u32::try_from(iterations_or_n) else {
                     return Err(JsNativeError::range()
-                        .with_message("OperationError: PBKDF2 iterations exceed unsigned 32-bit range")
+                        .with_message(
+                            "OperationError: PBKDF2 iterations exceed unsigned 32-bit range",
+                        )
                         .into());
                 };
                 let blocks = byte_len.div_ceil(32).max(1) as u64;

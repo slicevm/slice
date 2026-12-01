@@ -164,7 +164,8 @@ pub(super) fn parse_fd_arg(arg: Option<&boa_engine::JsValue>) -> Option<i32> {
 pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_mark_watch_sync"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -176,7 +177,8 @@ pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_open_sync"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -461,7 +463,8 @@ pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_close_sync"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -481,7 +484,8 @@ pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Con
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_fd_path_sync"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {

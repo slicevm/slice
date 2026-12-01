@@ -13,7 +13,8 @@ pub(super) fn register_multipart_and_clone_host_functions(ctx: &mut boa_engine::
     use boa_engine::object::builtins::JsArray;
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_multipart_parse"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -83,7 +84,8 @@ pub(super) fn register_multipart_and_clone_host_functions(ctx: &mut boa_engine::
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_multipart_boundary"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -103,7 +105,8 @@ pub(super) fn register_multipart_and_clone_host_functions(ctx: &mut boa_engine::
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_u8_contains"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -126,7 +129,8 @@ pub(super) fn register_multipart_and_clone_host_functions(ctx: &mut boa_engine::
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_sc_inspect"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -181,7 +185,8 @@ pub(super) fn register_multipart_and_clone_host_functions(ctx: &mut boa_engine::
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_sc_clone_sab"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {

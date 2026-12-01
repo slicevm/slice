@@ -25,7 +25,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_headers_all"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -38,7 +39,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_method"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -47,7 +49,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_url"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -86,7 +89,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_path"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -95,7 +99,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_query"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -104,7 +109,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_tenant"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -113,7 +119,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_body"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -132,7 +139,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_body_bytes"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, context| {
@@ -148,7 +156,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_header"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -172,7 +181,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_mark_ws_upgrade"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -181,7 +191,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_respond"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -252,7 +263,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_stream_is_supported"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -262,7 +274,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_stream_is_disconnected"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -275,7 +288,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_stream_start"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -350,7 +364,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_stream_chunk"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -392,7 +407,8 @@ pub(crate) fn register_http_bridge_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_http_stream_end"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -522,7 +538,8 @@ pub(crate) fn register_shard10_outbound_fetch_host_functions(ctx: &mut boa_engin
     }
     crate::bindings::wintertc::register_buffer_host_functions(ctx);
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_mock_fetch"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -548,7 +565,8 @@ pub(crate) fn register_shard10_outbound_fetch_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fetch_sync"),
         5,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -599,7 +617,8 @@ pub(crate) fn register_shard10_outbound_fetch_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fetch_try_fast"),
         5,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -610,7 +629,8 @@ pub(crate) fn register_shard10_outbound_fetch_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fetch_enqueue"),
         8,
         NativeFunction::from_fn_ptr(|_this, args, context| {

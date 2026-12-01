@@ -68,8 +68,10 @@
     return JSON.parse(jsonStr, __serReviver);
   }
 
-  globalThis.__slice_worker_serialize = __serializeMsg;
-  globalThis.__slice_worker_deserialize = __deserializeMsg;
+  Object.defineProperties(globalThis, {
+    __slice_worker_serialize: { value: __serializeMsg, writable: false, enumerable: false, configurable: false },
+    __slice_worker_deserialize: { value: __deserializeMsg, writable: false, enumerable: false, configurable: false }
+  });
 
   function __makeMsgEvent(data) {
     if (typeof globalThis.MessageEvent === "function") {
@@ -276,7 +278,12 @@
 
   globalThis.MessagePort = MessagePort;
   globalThis.MessageChannel = MessageChannel;
-  globalThis.__slice_receiveMessageOnPort = receiveMessageOnPort;
+  Object.defineProperty(globalThis, "__slice_receiveMessageOnPort", {
+    value: receiveMessageOnPort,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
 
   // Parent-side `Worker` registry and class
   var __activeWorkers = Object.create(null);
@@ -355,7 +362,7 @@
   globalThis.Worker = Worker;
 
   // Host -> Parent JS event dispatcher called by `workers.rs`
-  globalThis.__slice_worker_host_deliver = function(workerId, evType, payloadStr, codeNum) {
+  function __workerHostDeliver(workerId, evType, payloadStr, codeNum) {
     var w = __activeWorkers[workerId];
     if (!w || w._exited) return;
     if (evType === "online") {
@@ -414,7 +421,7 @@
     __slice_worker_self_set_listening(count > 0);
   }
 
-  globalThis.__slice_init_worker_self_env = function(forceRefresh) {
+  function __initWorkerSelfEnv(forceRefresh) {
     if (__workerSelfMeta && !forceRefresh) return __workerSelfMeta;
     var rawMeta = JSON.parse(__slice_worker_self_meta());
     var wData = rawMeta.isMainThread ? null : __deserializeMsg(rawMeta.workerDataJson);
@@ -508,7 +515,7 @@
     return __workerSelfMeta;
   };
 
-  globalThis.__slice_worker_self_deliver = function(msgJson) {
+  function __workerSelfDeliver(msgJson) {
     if (!__workerSelfPort || __workerSelfPort._closed) return;
     var data = __deserializeMsg(msgJson);
     __workerSelfPort.emit("message", data);
@@ -518,14 +525,24 @@
     }
     __workerSelfPort.dispatchEvent(ev);
     __syncWorkerSelfListening();
-  };
+  }
+  Object.defineProperties(globalThis, {
+    __slice_worker_host_deliver: { value: __workerHostDeliver, writable: false, enumerable: false, configurable: false },
+    __slice_init_worker_self_env: { value: __initWorkerSelfEnv, writable: false, enumerable: false, configurable: false },
+    __slice_worker_self_deliver: { value: __workerSelfDeliver, writable: false, enumerable: false, configurable: false }
+  });
 
   // WinterTC `connect(address, options)` (`cloudflare:sockets` & `Slice.connect`)
   function __b64ToU8(b64) {
     if (!b64) return new Uint8Array(0);
     return __slice_base64_decode_bytes(b64);
   }
-  globalThis.__slice_b64ToU8 = __b64ToU8;
+  Object.defineProperty(globalThis, "__slice_b64ToU8", {
+    value: __b64ToU8,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
 
   function __parseSocketAddress(address) {
     if (typeof address === "string") {
@@ -662,9 +679,14 @@
     return __makeWinterTcSocket(meta.id, meta, addr.hostname, secMode);
   }
 
-  globalThis.__slice_wintertc_connect = connect;
-  globalThis.Slice.connect = connect;
-  globalThis.Slice.mockSocket = function(targetAddr, specOrBytes) {
+  Object.defineProperty(globalThis, "__slice_wintertc_connect", {
+    value: connect,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
+  __slice_reg_lazy("connect", connect);
+  __slice_reg_lazy("mockSocket", function(targetAddr, specOrBytes) {
     if (typeof specOrBytes === "string") {
       if (
         specOrBytes === "echo" ||
@@ -687,5 +709,5 @@
       return;
     }
     __slice_socket_mock(String(targetAddr), JSON.stringify(specOrBytes || {}));
-  };
+  });
 })();

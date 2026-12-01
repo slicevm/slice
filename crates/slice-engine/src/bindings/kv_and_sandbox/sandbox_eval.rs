@@ -8,7 +8,8 @@ use slice_sandbox::CapabilityToken;
 pub(super) fn register_sandbox_eval_and_syntax_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_eval_sandbox"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -124,9 +125,36 @@ pub(super) fn register_sandbox_eval_and_syntax_host_functions(ctx: &mut boa_engi
                 });
             }
             if outcome.fuel_used > 0 {
-                crate::boa_realm::BOA_FUEL_BUDGET.with(|f| {
+                let remaining_after = crate::boa_realm::BOA_FUEL_BUDGET.with(|f| {
                     let (used, limit) = f.get();
-                    f.set((used.saturating_add(outcome.fuel_used), limit));
+                    let next_used = used.saturating_add(outcome.fuel_used);
+                    f.set((next_used, limit));
+                    limit.saturating_sub(next_used)
+                });
+                let cur_loop_limit = context.runtime_limits().loop_iteration_limit();
+                if cur_loop_limit > remaining_after {
+                    context
+                        .runtime_limits_mut()
+                        .set_loop_iteration_limit(remaining_after.max(1));
+                }
+            }
+            if !outcome.denied_capabilities.is_empty() {
+                crate::boa_realm::mark_exec_dirty(crate::boa_realm::EXEC_DIRTY_CHILD_PROC);
+                crate::boa_realm::BOA_DENIED_CAPABILITIES.with(|d| {
+                    let mut list = d.borrow_mut();
+                    for entry in &outcome.denied_capabilities {
+                        if list.len() >= 64 {
+                            break;
+                        }
+                        let prefixed = if entry.starts_with("evalSandbox: ") {
+                            entry.clone()
+                        } else {
+                            format!("evalSandbox: {entry}")
+                        };
+                        if !list.contains(&prefixed) {
+                            list.push(prefixed);
+                        }
+                    }
                 });
             }
             if crate::boa_realm::is_trace_recording_enabled() {
@@ -149,7 +177,8 @@ pub(super) fn register_sandbox_eval_and_syntax_host_functions(ctx: &mut boa_engi
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_vm_check_syntax"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {

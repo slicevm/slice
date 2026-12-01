@@ -84,7 +84,8 @@ pub(crate) fn register_child_process_host_functions(ctx: &mut boa_engine::Contex
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_child_process_spawn_sync"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
