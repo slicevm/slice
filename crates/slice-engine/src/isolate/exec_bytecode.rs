@@ -254,6 +254,13 @@ impl SliceIsolate {
                                 need_return_str,
                             );
                         }
+                    } else {
+                        self.last_exit_code = Some(1);
+                        self.last_return_json = None;
+                        last_val = JsValue::str(format!(
+                            "Uncaught Error: Cannot find module '{specifier}' (ERR_MODULE_NOT_FOUND). Only bundled project files and built-in modules (node:fs, node:path, node:crypto, node:buffer, node:url, node:os, node:util, node:events, node:stream, node:http, node:zlib, node:net, node:dgram, node:tls, node:dns, node:timers, node:async_hooks, node:worker_threads, node:module, node:process, node:assert, node:querystring, node:string_decoder, node:test, node:perf_hooks, node:child_process, cloudflare:sockets) are available in SliceVM."
+                        ));
+                        break;
                     }
                 }
                 BytecodeOp::AddNum { dst, lhs, rhs } => {

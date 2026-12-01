@@ -373,7 +373,7 @@ const zeroVal = require("./shared/zero.cjs");
 const falseVal = require("./shared/falsey.cjs");
 const cyc = require("./sub/cycle_a.ts");
 
-const childSandbox = Slice.evalSandbox("typeof require('./sub/url_service.js') === 'undefined' ? 'ISOLATED' : 'LEAKED'");
+const childSandbox = Slice.evalSandbox("(() => { try { require('./sub/url_service.js'); return 'LEAKED'; } catch (e) { return e && e.code === 'MODULE_NOT_FOUND' ? 'ISOLATED' : 'ERR'; } })()");
 const built = await buildAsync("/health");
 const direct = new EndpointBuilder("/v1").build("/ok");
 console.log([built, direct, zeroVal, falseVal, cyc.fromB, cyc.stage, childSandbox.returnValue].join("|"));
@@ -558,4 +558,160 @@ console.log(crypto.createHash("sha256").update("slice").digest("hex").slice(0, 8
     let m_t1 = iso_t1.execute_bytecode(&bc_t1, None).unwrap();
     assert_eq!(m_t1.exit_code, None, "return={:?}", m_t1.return_value);
     assert_eq!(m_t1.return_value, "42");
+}
+
+#[test]
+fn test_v0153_wave2_tla_completion_values_and_strict_module_not_found() {
+    // 1. #239: Top-level await completion values across compound tail statements
+    let tla_cases = [
+        (
+            "try_catch_reject",
+            r#"try { await Promise.reject(1); "ok" } catch (e) { "caught" }"#,
+            "caught",
+        ),
+        (
+            "try_finally_no_override",
+            r#"try { await Promise.resolve("from-try") } finally { "ignored-finally" }"#,
+            "from-try",
+        ),
+        ("if_true_block", r#"await 1; if (true) { "yes" }"#, "yes"),
+        (
+            "if_false_no_else",
+            r#"await 1; if (false) { "no" }"#,
+            "undefined",
+        ),
+        (
+            "for_of_loop",
+            r#"await 0; for (const x of [1, 2, 3]) { x + 1 }"#,
+            "4",
+        ),
+        (
+            "switch_stmt",
+            r#"const k = await Promise.resolve(2); switch (k) { case 1: "one"; break; case 2: "two"; break; default: "other"; }"#,
+            "two",
+        ),
+        (
+            "labeled_break_empty_if",
+            r#"await 0; outer: for (const x of [1, 2, 3]) { if (x === 2) break outer; x * 10; }"#,
+            "undefined",
+        ),
+        (
+            "labeled_break_value",
+            r#"await 0; outer: for (const x of [1, 2, 3]) { if (x === 2) { x * 10; break outer; } }"#,
+            "20",
+        ),
+        ("trailing_decl", r#"await 0; 99; const ignored = 1;"#, "99"),
+        (
+            "await_newline_and_chain",
+            "(await\nPromise.resolve({ a: 7 }))?.a",
+            "7",
+        ),
+        (
+            "top_level_return_compound_fallthrough",
+            r#"if (false) { return "early"; } for (const n of [5, 6]) { n * 2 }"#,
+            "12",
+        ),
+    ];
+
+    for (name, src, expected) in tla_cases {
+        let bc = compile_source_to_bytecode(src);
+        let mut iso = SliceIsolate::spawn(
+            format!("v0153-w2-{name}"),
+            1,
+            CapabilityToken::pure_compute(),
+            5_000_000,
+            16 * 1024 * 1024,
+        );
+        let m = iso
+            .execute_bytecode(&bc, None)
+            .unwrap_or_else(|e| panic!("case '{name}' failed: {e:?}"));
+        assert_eq!(
+            m.return_value, expected,
+            "case '{name}' returned {:?}, expected {:?}",
+            m.return_value, expected
+        );
+    }
+
+    // 2. #243: Missing module throws MODULE_NOT_FOUND (CJS) and ERR_MODULE_NOT_FOUND (dynamic import)
+    let mod_probe = compile_source_to_bytecode(
+        r#"
+        let cjsCode = null, cjsHasHint = false;
+        try { require("lodash"); } catch (e) { cjsCode = e.code; cjsHasHint = e.message.includes("node:fs"); }
+
+        let dynLitCode = null;
+        try { await import("lodash"); } catch (e) { dynLitCode = e.code; }
+
+        const pkgName = "lodash";
+        let dynVarCode = null;
+        try { await import(pkgName); } catch (e) { dynVarCode = e.code; }
+
+        const builtinName = "node:path";
+        const pathMod = await import(builtinName);
+        const joined = pathMod.default.join("a", "b");
+
+        const modBuiltin = require("node:module");
+        const cr = modBuiltin.createRequire("/index.js");
+        const resolvedBuiltin = cr.resolve("node:fs");
+        let resolveMissingCode = null;
+        try { cr.resolve("lodash"); } catch (e) { resolveMissingCode = e.code; }
+
+        JSON.stringify({
+            cjsCode,
+            cjsHasHint,
+            dynLitCode,
+            dynVarCode,
+            joined,
+            resolvedBuiltin,
+            resolveMissingCode,
+        });
+        "#,
+    );
+    let mut iso_mod = SliceIsolate::spawn(
+        "v0153-w2-mod",
+        2,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        16 * 1024 * 1024,
+    );
+    let m_mod = iso_mod.execute_bytecode(&mod_probe, None).unwrap();
+    let v_mod: serde_json::Value = serde_json::from_str(&m_mod.return_value).unwrap();
+    assert_eq!(v_mod["cjsCode"], "MODULE_NOT_FOUND");
+    assert_eq!(v_mod["cjsHasHint"], true);
+    assert_eq!(v_mod["dynLitCode"], "ERR_MODULE_NOT_FOUND");
+    assert_eq!(v_mod["dynVarCode"], "ERR_MODULE_NOT_FOUND");
+    assert_eq!(v_mod["joined"], "a/b");
+    assert_eq!(v_mod["resolvedBuiltin"], "node:fs");
+    assert_eq!(v_mod["resolveMissingCode"], "MODULE_NOT_FOUND");
+
+    // Static ESM import of an unavailable package fails on BOTH Tier-0 SLICESNP and Tier-1 Boa
+    for (tier_label, src) in [
+        ("tier0", r#"import _ from "lodash"; typeof _;"#),
+        (
+            "tier1",
+            r#"import _ from "lodash"; await Promise.resolve(typeof _);"#,
+        ),
+    ] {
+        let static_missing = compile_source_to_bytecode(src);
+        let mut iso_static = SliceIsolate::spawn(
+            format!("v0153-w2-static-missing-{tier_label}"),
+            3,
+            CapabilityToken::pure_compute(),
+            5_000_000,
+            16 * 1024 * 1024,
+        );
+        let m_static = iso_static.execute_bytecode(&static_missing, None).unwrap();
+        assert_eq!(
+            m_static.exit_code,
+            Some(1),
+            "expected exit_code Some(1) for missing-module static import ({tier_label}), got: {:?}",
+            m_static.exit_code
+        );
+        assert!(
+            m_static
+                .return_value
+                .contains("Cannot find module 'lodash'"),
+            "expected uncaught missing-module error for static import ({tier_label}), got: {:?}",
+            m_static.return_value
+        );
+    }
 }

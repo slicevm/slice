@@ -450,12 +450,12 @@ pub fn collect_require_edits_from_program(
                 let resolved_id = resolve_spec_and_record(spec, from_dir, deps_out);
                 let replacement = if is_builtin {
                     format!(
-                        "Promise.resolve().then(function() {{ return require({:?}); }})",
+                        "Promise.resolve().then(function() {{ return require({:?}); }}).catch(function(__e) {{ if (__e && __e.code === \"MODULE_NOT_FOUND\") __e.code = \"ERR_MODULE_NOT_FOUND\"; throw __e; }})",
                         resolved_id
                     )
                 } else {
                     format!(
-                        "Promise.resolve().then(function() {{ return globalThis.__slice_to_esm(require({:?})); }})",
+                        "Promise.resolve().then(function() {{ return globalThis.__slice_to_esm(require({:?})); }}).catch(function(__e) {{ if (__e && __e.code === \"MODULE_NOT_FOUND\") __e.code = \"ERR_MODULE_NOT_FOUND\"; throw __e; }})",
                         resolved_id
                     )
                 };
@@ -464,6 +464,24 @@ pub fn collect_require_edits_from_program(
                     imp_expr.span.end as usize,
                     replacement,
                 ));
+            } else {
+                let src_span = imp_expr.source.span();
+                let s = imp_expr.span.start as usize;
+                let e = imp_expr.span.end as usize;
+                let src_s = src_span.start as usize;
+                let src_e = src_span.end as usize;
+                if s <= src_s && src_e <= e && e <= code.len() {
+                    edits.push((
+                        s,
+                        src_s,
+                        "Promise.resolve().then(function() { return globalThis.__slice_to_esm(require(String(".to_string(),
+                    ));
+                    edits.push((
+                        src_e,
+                        e,
+                        "))); }).catch(function(__e) { if (__e && __e.code === \"MODULE_NOT_FOUND\") __e.code = \"ERR_MODULE_NOT_FOUND\"; throw __e; })".to_string(),
+                    ));
+                }
             }
         }
         other
