@@ -261,8 +261,8 @@
   };
   globalThis.WebSocket = WebSocket;
 
-  if (globalThis.Slice) {
-    globalThis.Slice.mockWebSocket = function(urlPattern, handlerOrSpec) {
+  if (typeof __slice_reg_lazy === "function") {
+    __slice_reg_lazy("mockWebSocket", function(urlPattern, handlerOrSpec) {
       var pat = String(urlPattern);
       if (typeof handlerOrSpec === "function") {
         __wsJsMocks[pat] = handlerOrSpec;
@@ -270,11 +270,11 @@
       }
       delete __wsJsMocks[pat];
       return __slice_ws_mock(pat, handlerOrSpec !== undefined ? String(handlerOrSpec) : "echo");
-    };
-    globalThis.Slice.onWebSocket = function(handler) {
+    });
+    __slice_reg_lazy("onWebSocket", function(handler) {
       globalThis.__slice_ws_server_handler = handler;
-    };
-    globalThis.Slice.upgradeWebSocket = function(handlerOrOpts) {
+    });
+    __slice_reg_lazy("upgradeWebSocket", function(handlerOrOpts) {
       if (handlerOrOpts) {
         globalThis.__slice_ws_server_handler = handlerOrOpts;
       }
@@ -292,10 +292,10 @@
         "Upgrade": "websocket",
         "Connection": "Upgrade"
       });
-    };
+    });
   }
 
-  globalThis.__slice_dispatch_server_ws = function(eventType, isBinary, payloadStrOrB64, code, reason) {
+  function __dispatchServerWs(eventType, isBinary, payloadStrOrB64, code, reason) {
     var h = globalThis.__slice_ws_server_handler
       || (globalThis.__slice_default_export && globalThis.__slice_default_export.websocket)
       || null;
@@ -348,6 +348,12 @@
       var closeReason = reason || "";
       closeFn.call(h, wsPeer, closeCode, closeReason);
     }
-  };
+  }
+  Object.defineProperty(globalThis, "__slice_dispatch_server_ws", {
+    value: __dispatchServerWs,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
 })();
 

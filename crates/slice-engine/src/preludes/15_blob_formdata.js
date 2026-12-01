@@ -192,7 +192,7 @@
     return false;
   }
 
-  globalThis.__slice_encode_formdata = function(rawBody, headers) {
+  function __encodeFormData(rawBody, headers) {
     var es = rawBody._p;
     var boundary = __slice_multipart_boundary();
     for (var attempt = 0; attempt < 16 && __formDataContainsBoundary(es, boundary); attempt++) {
@@ -230,7 +230,7 @@
     };
   };
 
-  globalThis.__slice_parse_formdata = function(obj) {
+  function __parseFormData(obj) {
     var ct = (obj && obj.headers && typeof obj.headers.get === "function")
       ? (obj.headers.get("content-type") || "")
       : "";
@@ -278,6 +278,10 @@
     throw new TypeError(
       "Content-Type was not one of \"multipart/form-data\" or \"application/x-www-form-urlencoded\""
     );
-  };
+  }
+  Object.defineProperties(globalThis, {
+    __slice_encode_formdata: { value: __encodeFormData, writable: false, enumerable: false, configurable: false },
+    __slice_parse_formdata: { value: __parseFormData, writable: false, enumerable: false, configurable: false }
+  });
 })();
 

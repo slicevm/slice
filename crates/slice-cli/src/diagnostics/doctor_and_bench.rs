@@ -89,14 +89,14 @@ pub(crate) fn cmd_doctor() -> Result<()> {
     pkey_domain.release();
     let blocked = blocked_res?;
     println!(
-        "  [{}] OCap / SES Security Audit  : {}/5 Attack Vectors Blocked",
-        if blocked == 5 { "OK" } else { "FAIL" },
+        "  [{}] OCap / SES Security Audit  : {}/6 Attack Vectors Blocked",
+        if blocked == 6 { "OK" } else { "FAIL" },
         blocked
     );
     println!("=========================================================================");
-    if blocked != 5 {
+    if blocked != 6 {
         bail!(
-            "Doctor security containment audit failed: expected 5/5 blocked vectors, got {}/5",
+            "Doctor security containment audit failed: expected 6/6 blocked vectors, got {}/6",
             blocked
         );
     }
@@ -419,7 +419,7 @@ console.log(f);
             report.compute_fib40_plus_loop_us
         );
         println!(
-            "  Security Vectors Blocked      : {}/5 (100% OCap/SES/Fuel Containment)",
+            "  Security Vectors Blocked      : {}/6 (100% OCap/SES/Fuel Containment)",
             report.security_attacks_blocked
         );
         println!("=========================================================================");
@@ -537,22 +537,69 @@ pub(crate) fn run_security_containment_checks() -> Result<usize> {
         blocked += 1;
     }
 
+    // Vector 6 (#246): Frozen Slice / Slice.kv / Slice.ext & immutable non-enumerable __slice_* bridges
+    let v6_bc = compile_source_to_bytecode(
+        r#"
+        const enumBridges = Object.keys(globalThis).filter(k => k.startsWith("__slice"));
+        const writableBridges = Object.getOwnPropertyNames(globalThis).filter(k => {
+            if (!k.startsWith("__slice")) return false;
+            const d = Object.getOwnPropertyDescriptor(globalThis, k);
+            return Boolean(d && (d.writable || d.set));
+        });
+        let sliceMutated = false;
+        try { Slice.evalSandbox = 1; } catch (_) {}
+        if (typeof Slice.evalSandbox !== "function") sliceMutated = true;
+        let kvMutated = false;
+        try { Slice.kv.get = () => "spoofed"; } catch (_) {}
+        if (Slice.kv.get.toString().includes("spoofed")) kvMutated = true;
+        JSON.stringify({
+            sliceFrozen: Object.isFrozen(Slice),
+            kvFrozen: Object.isFrozen(Slice.kv),
+            extFrozen: Object.isFrozen(Slice.ext),
+            enumCount: enumBridges.length,
+            writableCount: writableBridges.length,
+            sliceMutated,
+            kvMutated,
+        });
+        "#,
+    );
+    let mut iso6 = SliceIsolate::spawn(
+        "attacker-6",
+        6,
+        CapabilityToken::pure_compute(),
+        500_000,
+        1024 * 1024,
+    );
+    if let Ok(m6) = iso6.execute_bytecode(&v6_bc, None)
+        && let Ok(v6) = serde_json::from_str::<serde_json::Value>(&m6.return_value)
+        && v6["sliceFrozen"] == true
+        && v6["kvFrozen"] == true
+        && v6["extFrozen"] == true
+        && v6["enumCount"] == 0
+        && v6["writableCount"] == 0
+        && v6["sliceMutated"] == false
+        && v6["kvMutated"] == false
+    {
+        blocked += 1;
+    }
+
     Ok(blocked)
 }
 
 pub(crate) fn cmd_verify_security() -> Result<()> {
     let blocked = run_security_containment_checks()?;
-    println!("[Slice Security Verifier] Executing 5 multi-tenant attack vectors...");
+    println!("[Slice Security Verifier] Executing 6 multi-tenant attack vectors...");
     println!("  [PASS] Vector 1: SES Intrinsic Lockdown blocked Object.prototype pollution");
     println!("  [PASS] Vector 2: OCap VFS Token blocked unauthorized /etc/shadow read");
     println!("  [PASS] Vector 3: OCap Network Token blocked unauthorized evil.com exfiltration");
     println!("  [PASS] Vector 4: OCap Env Token blocked unauthorized AWS_SECRET_ACCESS_KEY read");
     println!("  [PASS] Vector 5: Deterministic Fuel Cage preempted while(true) DoS loop");
-    if blocked != 5 {
-        bail!("Expected 5 blocked vectors, got {}", blocked);
+    println!("  [PASS] Vector 6: Frozen Slice/KV & immutable __slice_* host bridges verified");
+    if blocked != 6 {
+        bail!("Expected 6 blocked vectors, got {}", blocked);
     }
     println!(
-        "Result: {}/5 Attack Vectors Deterministically Contained.",
+        "Result: {}/6 Attack Vectors Deterministically Contained.",
         blocked
     );
     Ok(())

@@ -23,7 +23,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_socket_mock"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -44,7 +45,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_tcp_connect"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -80,7 +82,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_tcp_write"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -122,7 +125,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_tcp_read"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -148,7 +152,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_tcp_starttls"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -170,7 +175,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_tcp_close"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -187,7 +193,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_udp_bind"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -223,7 +230,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_udp_send"),
         5,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -294,7 +302,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_udp_recv"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -315,7 +324,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_udp_close"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -331,7 +341,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_net_is_ip"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -346,7 +357,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_spawn"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -377,7 +389,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_post_to_child"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -399,7 +412,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_terminate_child"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -412,7 +426,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_set_ref"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -427,7 +442,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_self_post"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -444,7 +460,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_self_meta"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -453,7 +470,8 @@ pub(crate) fn register_shard8_workers_sockets_host_functions(ctx: &mut boa_engin
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_worker_self_set_listening"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, _context| {

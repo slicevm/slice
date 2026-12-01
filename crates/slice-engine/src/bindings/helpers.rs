@@ -625,6 +625,23 @@ pub(crate) fn last_ocap_violation_message() -> String {
     })
 }
 
+/// Registers a native host bridge function on `globalThis` as non-writable, non-enumerable, and
+/// non-configurable (`Attribute::empty()`) so guest code cannot overwrite or enumerate internal
+/// `__slice_*` host bridges (`#246`).
+#[inline]
+pub(crate) fn register_immutable_host_fn(
+    ctx: &mut boa_engine::Context,
+    name: boa_engine::JsString,
+    length: usize,
+    function: boa_engine::NativeFunction,
+) {
+    let fn_obj = boa_engine::object::FunctionObjectBuilder::new(ctx.realm(), function)
+        .name(name.clone())
+        .length(length)
+        .build();
+    let _ = ctx.register_global_property(name, fn_obj, boa_engine::property::Attribute::empty());
+}
+
 /// Builds a catchable JS `Error` with a stable `err.code` property (such as `ERR_SLICE_FS_DENIED`,
 /// `ERR_SLICE_NET_DENIED`, `ERR_SLICE_EXEC_DENIED`, `ERR_SLICE_ENV_DENIED`, or
 /// `ERR_SLICE_CHECKPOINT_DENIED`) for OCap capability denials (`#179`).

@@ -541,7 +541,12 @@
     }
     return r;
   }
-  globalThis.__slice_make_special_response = __makeSpecialResponse;
+  Object.defineProperty(globalThis, "__slice_make_special_response", {
+    value: __makeSpecialResponse,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
 
   Response.json = function(data, init) {
     var jsonStr = JSON.stringify(data);
@@ -734,8 +739,13 @@
     waitUntil: globalThis.Slice ? globalThis.Slice.waitUntil : function() {},
     passThroughOnException: function() {}
   };
-  globalThis.__slice_make_web_request = __makeLiveReq;
-  globalThis.__slice_dispatch_fetch = function(h) {
+  Object.defineProperty(globalThis, "__slice_make_web_request", {
+    value: __makeLiveReq,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
+  __slice_reg_lazy("dispatch_fetch", function(h) {
     if (!__slice_http_is_active()) return;
     var fn = typeof h.fetch === "function" ? h.fetch : (typeof h === "function" ? h : null);
     if (!fn) return;
@@ -752,5 +762,5 @@
         });
       }
     }
-  };
+  });
 })();

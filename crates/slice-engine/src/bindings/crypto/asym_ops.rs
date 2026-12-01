@@ -15,7 +15,8 @@ use crate::intrinsics::{
 pub(super) fn register_asym_ops_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_asym_sign"),
         6,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -145,7 +146,8 @@ pub(super) fn register_asym_ops_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_asym_verify"),
         6,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -322,7 +324,8 @@ pub(super) fn register_asym_ops_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_ecdh"),
         5,
         NativeFunction::from_fn_ptr(|_this, args, context| {

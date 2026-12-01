@@ -11,7 +11,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
     static PERF_ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_perf_now"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -22,7 +23,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_console_log"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -62,7 +64,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_charge_mem"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -87,7 +90,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_map_error_stack"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -102,7 +106,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_load_builtin"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -116,7 +121,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_cas_require"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -130,7 +136,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_lazy_prelude"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -162,7 +169,8 @@ pub(super) fn register_runtime_and_loader_host_functions(ctx: &mut boa_engine::C
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_capture_ses_sigs"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {

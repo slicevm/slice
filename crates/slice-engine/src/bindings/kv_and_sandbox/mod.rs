@@ -24,7 +24,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_clear_timers"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, _context| {
@@ -33,7 +34,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_drain_event_loop"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, context| {
@@ -42,7 +44,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_kv_get"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -60,7 +63,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_kv_set"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -100,7 +104,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_kv_del"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -118,7 +123,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_kv_incr"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -152,7 +158,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_checkpoint"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, context| {
@@ -197,7 +204,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_restore"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -246,7 +254,8 @@ pub(crate) fn register_kv_and_sandbox_host_functions(ctx: &mut boa_engine::Conte
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_release_checkpoint"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {

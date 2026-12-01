@@ -19,7 +19,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         return;
     }
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_validate"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -33,7 +34,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_compile"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -50,7 +52,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_module_exports"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -66,7 +69,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_module_imports"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -82,7 +86,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_module_custom_sections"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -112,7 +117,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_memory_create"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -123,7 +129,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_memory_grow"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -138,7 +145,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_memory_buffer"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -151,7 +159,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_global_create"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -164,7 +173,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_global_get"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -177,7 +187,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_global_set"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -192,7 +203,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_table_create"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -205,7 +217,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_table_length"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, _context| {
@@ -219,7 +232,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_table_get"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -233,7 +247,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_table_set"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -250,7 +265,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_table_grow"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -267,7 +283,8 @@ pub(crate) fn register_shard9_wasm_host_functions(ctx: &mut boa_engine::Context)
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_wasm_instantiate"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {

@@ -272,7 +272,8 @@ fn deny_extension_ocap(
 pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ext_call"),
         3,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -302,12 +303,19 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
             }
 
             // 2. Resolve registered extension & method descriptor.
-            let ext_opt = BOA_ACTIVE_EXTENSIONS
-                .with(|reg| reg.borrow().as_ref().and_then(|r| r.get(&ext_name).cloned()));
+            let ext_opt = BOA_ACTIVE_EXTENSIONS.with(|reg| {
+                reg.borrow()
+                    .as_ref()
+                    .and_then(|r| r.get(&ext_name).cloned())
+            });
             let Some(ext) = ext_opt else {
                 return Err(deny_extension_ocap(tenant_id, target, None, context));
             };
-            let Some(method_spec) = ext.methods().iter().find(|m| m.name == method_name).copied()
+            let Some(method_spec) = ext
+                .methods()
+                .iter()
+                .find(|m| m.name == method_name)
+                .copied()
             else {
                 return Err(deny_extension_ocap(tenant_id, target, None, context));
             };
@@ -333,9 +341,9 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
                 js_val_to_ext_value(args.get(2), method_spec.max_arg_bytes, context)?;
 
             // 6. Charge deterministic fuel (base + per-byte).
-            let fuel_cost = method_spec.base_fuel_cost.saturating_add(
-                (arg_bytes as u64).saturating_mul(method_spec.fuel_per_byte),
-            );
+            let fuel_cost = method_spec
+                .base_fuel_cost
+                .saturating_add((arg_bytes as u64).saturating_mul(method_spec.fuel_per_byte));
             charge_extension_fuel(fuel_cost, context)?;
 
             // 7. Ring 4 Egress DLP scan on outgoing argument.
@@ -420,7 +428,8 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_ext_list_methods"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {

@@ -48,7 +48,8 @@ pub(crate) fn register_node_crypto_bootstrap_host_function(ctx: &mut boa_engine:
     {
         return;
     }
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_init_crypto_ext"),
         0,
         NativeFunction::from_fn_ptr(|_this, _args, context| {
@@ -61,7 +62,8 @@ pub(crate) fn register_node_crypto_bootstrap_host_function(ctx: &mut boa_engine:
 fn register_asym_keygen_host_function(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_crypto_asym_keygen"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {

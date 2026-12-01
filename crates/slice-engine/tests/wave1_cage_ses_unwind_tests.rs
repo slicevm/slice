@@ -532,3 +532,178 @@ fn test_wave1_162_tls_and_worker_unwind_guards_scrub_ocap_and_http_state() {
     join.join()
         .expect("unwind test thread must complete cleanly");
 }
+
+#[test]
+fn test_v0153_wave1_immutable_bridges_frozen_slice_nested_fuel_denials_and_env_parity() {
+    // 1. #246: Immutable non-enumerable __slice_* bridges, frozen Slice / Slice.kv / Slice.ext,
+    // and lazy shards (mockFetch / mockSocket / mockWebSocket) still work on frozen Slice!
+    let bc_246 = compile_source_to_bytecode(
+        r#"
+        const enumBridges = Object.keys(globalThis).filter(k => k.startsWith("__slice"));
+        const writableBridges = Object.getOwnPropertyNames(globalThis).filter(k => {
+            if (!k.startsWith("__slice")) return false;
+            const d = Object.getOwnPropertyDescriptor(globalThis, k);
+            return Boolean(d && (d.writable || d.set));
+        });
+        let sliceMutated = false;
+        try { Slice.evalSandbox = 1; } catch (_) {}
+        if (typeof Slice.evalSandbox !== "function") sliceMutated = true;
+        let kvMutated = false;
+        try { Slice.kv.get = () => "spoofed"; } catch (_) {}
+        if (Slice.kv.get.toString().includes("spoofed")) kvMutated = true;
+        let bridgeMutated = false;
+        try { globalThis.__slice_charge_mem = () => {}; } catch (_) {}
+        if (globalThis.__slice_charge_mem.toString() === "() => {}") bridgeMutated = true;
+
+        // Exercise lazy shard on frozen Slice
+        Slice.mockFetch("GET", "https://frozen-test.example/ok", { status: 200, body: "ok" });
+        Slice.kv.set("k246", "v246");
+        const kvVal = Slice.kv.get("k246");
+
+        JSON.stringify({
+            sliceFrozen: Object.isFrozen(Slice),
+            kvFrozen: Object.isFrozen(Slice.kv),
+            extFrozen: Object.isFrozen(Slice.ext),
+            enumCount: enumBridges.length,
+            writableCount: writableBridges.length,
+            sliceMutated,
+            kvMutated,
+            bridgeMutated,
+            kvVal,
+        });
+        "#,
+    );
+    let mut iso_246 = SliceIsolate::spawn(
+        "v0153-w1-246",
+        1,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        16 * 1024 * 1024,
+    );
+    let m246 = iso_246.execute_bytecode(&bc_246, None).unwrap();
+    let v246: serde_json::Value = serde_json::from_str(&m246.return_value).unwrap();
+    assert_eq!(v246["sliceFrozen"], true);
+    assert_eq!(v246["kvFrozen"], true);
+    assert_eq!(v246["extFrozen"], true);
+    assert_eq!(v246["enumCount"], 0);
+    assert_eq!(v246["writableCount"], 0);
+    assert_eq!(v246["sliceMutated"], false);
+    assert_eq!(v246["kvMutated"], false);
+    assert_eq!(v246["bridgeMutated"], false);
+    assert_eq!(v246["kvVal"], "v246");
+
+    // 2. #241: Nested Slice.evalSandbox without explicit fuel reserves parent fuel so parent survives!
+    let bc_241 = compile_source_to_bytecode(
+        r#"
+        const inner = Slice.evalSandbox("while (true) {}");
+        JSON.stringify({
+            parentSurvived: true,
+            innerOk: inner.ok,
+            innerViolation: inner.violation,
+        });
+        "#,
+    );
+    let mut iso_241 = SliceIsolate::spawn(
+        "v0153-w1-241",
+        2,
+        CapabilityToken::pure_compute(),
+        1_000_000,
+        16 * 1024 * 1024,
+    );
+    let m241 = iso_241
+        .execute_bytecode(&bc_241, None)
+        .expect("parent must survive runaway child evalSandbox without explicit fuel");
+    let v241: serde_json::Value = serde_json::from_str(&m241.return_value).unwrap();
+    assert_eq!(v241["parentSurvived"], true);
+    assert_eq!(v241["innerOk"], false);
+    assert!(
+        v241["innerViolation"]
+            .as_str()
+            .unwrap_or("")
+            .contains("fuel"),
+        "expected fuel violation in inner outcome, got: {v241}"
+    );
+
+    // 3. #242: Nested Slice.evalSandbox capability refusals & DLP hits propagate to parent deniedCapabilities!
+    let bc_242 = compile_source_to_bytecode(
+        r#"
+        const innerNet = Slice.evalSandbox(
+            "let r = 'ok'; try { await fetch('https://example.org'); } catch (e) { r = e.code; } r"
+        );
+        const innerDlp = Slice.evalSandbox("console.log('leak: sk_live_nested_999'); 'done'");
+        JSON.stringify({
+            netOk: innerNet.ok,
+            netVal: innerNet.returnValue,
+            dlpOk: innerDlp.ok,
+        });
+        "#,
+    );
+    let mut iso_242 = SliceIsolate::spawn(
+        "v0153-w1-242",
+        3,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        16 * 1024 * 1024,
+    );
+    iso_242.add_egress_audit_secret("sk_live_nested_999");
+    let m242 = iso_242
+        .execute_bytecode(&bc_242, None)
+        .expect("parent should complete when child denials are caught/contained");
+    let v242: serde_json::Value = serde_json::from_str(&m242.return_value).unwrap();
+    assert_eq!(v242["netOk"], true);
+    assert_eq!(v242["netVal"], "ERR_SLICE_NET_DENIED");
+    assert_eq!(v242["dlpOk"], false);
+    assert!(
+        m242.denied_capabilities
+            .iter()
+            .any(|d| d.starts_with("evalSandbox: ") && d.contains("example.org")),
+        "expected parent denied_capabilities to contain evalSandbox net denial, got: {:?}",
+        m242.denied_capabilities
+    );
+    assert!(
+        m242.denied_capabilities
+            .iter()
+            .any(|d| d.starts_with("evalSandbox: ") && d.contains("EGRESS_SECRET_LEAK_BLOCKED")),
+        "expected parent denied_capabilities to contain evalSandbox DLP hit, got: {:?}",
+        m242.denied_capabilities
+    );
+
+    // 4. #245: env("NODE_ENV") agrees with process.env.NODE_ENV; env() throws TypeError without denial!
+    let bc_245 = compile_source_to_bytecode(
+        r#"
+        const nodeEnv = env("NODE_ENV");
+        let missingType = null;
+        try { env(); } catch (e) { missingType = e.name; }
+        let nonStrType = null;
+        try { env(123); } catch (e) { nonStrType = e.name; }
+        let emptyType = null;
+        try { env(""); } catch (e) { emptyType = e.name; }
+        JSON.stringify({
+            nodeEnv,
+            procNodeEnv: process.env.NODE_ENV,
+            missingType,
+            nonStrType,
+            emptyType,
+        });
+        "#,
+    );
+    let mut iso_245 = SliceIsolate::spawn(
+        "v0153-w1-245",
+        4,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        16 * 1024 * 1024,
+    );
+    let m245 = iso_245.execute_bytecode(&bc_245, None).unwrap();
+    let v245: serde_json::Value = serde_json::from_str(&m245.return_value).unwrap();
+    assert_eq!(v245["nodeEnv"], "production");
+    assert_eq!(v245["procNodeEnv"], "production");
+    assert_eq!(v245["missingType"], "TypeError");
+    assert_eq!(v245["nonStrType"], "TypeError");
+    assert_eq!(v245["emptyType"], "TypeError");
+    assert!(
+        m245.denied_capabilities.is_empty(),
+        "env() TypeError and synthetic NODE_ENV must not pollute denied_capabilities: {:?}",
+        m245.denied_capabilities
+    );
+}

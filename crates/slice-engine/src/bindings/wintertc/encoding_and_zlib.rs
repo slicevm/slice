@@ -60,7 +60,8 @@ fn encode_js_string_utf8_into(
 pub(super) fn register_encoding_and_zlib_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_btoa"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -84,7 +85,8 @@ pub(super) fn register_encoding_and_zlib_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_atob"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -119,7 +121,8 @@ pub(super) fn register_encoding_and_zlib_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_text_encode_into"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -160,7 +163,8 @@ pub(super) fn register_encoding_and_zlib_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_text_decode"),
         4,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -236,7 +240,8 @@ pub(super) fn register_encoding_and_zlib_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_zlib_compress"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -274,7 +279,8 @@ pub(super) fn register_encoding_and_zlib_host_functions(ctx: &mut boa_engine::Co
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_zlib_decompress"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {

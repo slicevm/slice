@@ -712,7 +712,14 @@
     return __slice_url_can_parse(u, b);
   };
   var __blobUrlSeq = 1;
-  globalThis.__slice_blob_urls = globalThis.__slice_blob_urls || Object.create(null);
+  if (!globalThis.__slice_blob_urls) {
+    Object.defineProperty(globalThis, "__slice_blob_urls", {
+      value: Object.create(null),
+      writable: false,
+      enumerable: false,
+      configurable: false
+    });
+  }
   URL.createObjectURL = function(blob) {
     var id = "blob:slice/" + (__blobUrlSeq++);
     var txt = "";

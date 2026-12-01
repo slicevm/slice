@@ -2,13 +2,40 @@
 // Evaluated eagerly on realm creation; registers self-replacing lazy getters (`__defLazy`)
 // for Shards 1..=7 so unused WinterTC/Node.js subsystems incur 0 bytes of parse/eval cost.
 (function() {
+  // Capture eager native host bridges into lexical closures once at warm realm init (#246)
+  // so prelude hot paths never perform mutable global lookups. Lazily registered host bridges
+  // (`__slice_kv_*`, `__slice_http_*`, `__slice_eval_sandbox`, etc.) are registered with
+  // `Attribute::empty()` (non-writable, non-enumerable, non-configurable).
+  var __hostConsoleLog = __slice_console_log;
+  var __hostChargeMem = __slice_charge_mem;
+  var __hostEnvGet = __slice_env_get;
+  var __hostEnvJson = __slice_env_json;
+  var __hostExtCall = __slice_ext_call;
+  var __hostMarkWaitUntil = __slice_mark_wait_until;
+  var __hostProcessCtl = __slice_process_ctl;
+  var __hostTimerSet = __slice_timer_set;
+  var __hostTimerCtl = __slice_timer_ctl;
+  var __hostImmediateSet = __slice_immediate_set;
+  var __hostMapErrorStack = __slice_map_error_stack;
+  var __hostLoadBuiltin = __slice_load_builtin;
+  var __hostCasRequire = typeof __slice_cas_require === "function" ? __slice_cas_require : null;
+  var __hostLazyPrelude = __slice_lazy_prelude;
+  var __hostHttpIsActive = __slice_http_is_active;
+
+  var __sliceLazyImpls = Object.create(null);
+  function __regLazy(name, fn) {
+    if (typeof name === "string" && typeof fn === "function" && !(name in __sliceLazyImpls)) {
+      __sliceLazyImpls[name] = fn;
+    }
+  }
+
   globalThis.__export = function(t, a) {
     for (var k in a) Object.defineProperty(t, k, { get: a[k], enumerable: true });
   };
   globalThis.__toCommonJS = function(m) {
     return m;
   };
-  globalThis.__slice_to_esm = function(mod) {
+  function __toEsm(mod) {
     if (mod && mod.__esModule) return mod;
     var ns = {};
     Object.defineProperty(ns, "__esModule", { value: true });
@@ -27,8 +54,8 @@
     }
     ns.default = mod;
     return ns;
-  };
-  globalThis.__slice_export_star = function(to, from) {
+  }
+  function __exportStar(to, from) {
     if (from != null && (typeof from === "object" || typeof from === "function")) {
       var keys = Object.keys(from);
       for (var i = 0; i < keys.length; i++) {
@@ -44,12 +71,12 @@
       }
     }
     return to;
-  };
+  }
   globalThis.__shMask = 0;
   globalThis.__shardProps = {};
   var __lazyInited = false;
   var __wu = [];
-  globalThis.__slice_mark_lazy_inited = function() { __lazyInited = true; };
+  function __markLazyInited() { __lazyInited = true; }
   function __loadShard(id) {
     if (!__lazyInited) {
       if (
@@ -105,7 +132,7 @@
           });
         }
       }
-      __slice_lazy_prelude(id);
+      __hostLazyPrelude(id);
     }
   }
   Object.defineProperty(globalThis, "__slice_ensure_shard", {
@@ -115,15 +142,15 @@
     configurable: false
   });
 
-  globalThis.__slice_dispatch_fetch = function(h) {
-    if (!__slice_http_is_active()) return;
-    __loadShard(11);
-    return globalThis.__slice_dispatch_fetch(h);
-  };
+  function __dispatchFetch(h) {
+    if (!__hostHttpIsActive()) return;
+    if (!__sliceLazyImpls.dispatch_fetch) __loadShard(11);
+    return __sliceLazyImpls.dispatch_fetch(h);
+  }
 
   function __fastConsoleLog(a) {
     if (arguments.length === 1 && (typeof a !== "object" || a === null)) {
-      __slice_console_log(a);
+      __hostConsoleLog(a);
       return;
     }
     __loadShard(6);
@@ -138,9 +165,12 @@
     debug: __fastConsoleLog
   };
 
-  globalThis.print = __slice_console_log;
+  globalThis.print = __hostConsoleLog;
   globalThis.env = function(k) {
-    return __slice_env_get(String(k));
+    if (typeof k !== "string" || k.length === 0) {
+      throw new TypeError("env(key): key must be a non-empty string");
+    }
+    return __hostEnvGet(k);
   };
   globalThis.WinterTC = {
     route: function(method, url) {
@@ -349,9 +379,9 @@
     }
   }
 
-  globalThis.__slice_set_als_wrap = function(wrapFn) {
+  function __setAlsWrap(wrapFn) {
     __alsWrap = wrapFn || null;
-  };
+  }
 
   function __schedMt() {
     if (__mtS) return;
@@ -465,7 +495,7 @@
   };
   globalThis.clearImmediate = globalThis.clearTimeout;
 
-  globalThis.__slice_toU8 = function(input) {
+  function __toU8(input) {
     if (input === undefined || input === null) return new Uint8Array(0);
     if (input instanceof Uint8Array) return input;
     if (input instanceof ArrayBuffer) return new Uint8Array(input);
@@ -476,9 +506,9 @@
     if (typeof input === "string") return __slice_text_encode(input);
     if (Array.isArray(input)) return new Uint8Array(input);
     return __slice_text_encode(String(input));
-  };
+  }
 
-  globalThis.__slice_concatU8 = function(chunks) {
+  function __concatU8(chunks) {
     if (chunks.length === 0) return new Uint8Array(0);
     if (chunks.length === 1) return new Uint8Array(chunks[0]);
     var total = 0;
@@ -490,10 +520,10 @@
       off += chunks[j].byteLength;
     }
     return out;
-  };
+  }
 
   function __tMod() {
-    return __slice_builtins["slice:test"] || __slice_load_builtin("slice:test");
+    return __sliceBuiltins["slice:test"] || __hostLoadBuiltin("slice:test");
   }
   globalThis.describe = function(n, f) { return __tMod().describe(n, f); };
   globalThis.test = globalThis.it = function(n, f, o) { return __tMod().test(n, f, o); };
@@ -512,7 +542,15 @@
       __wu.length = 0;
     }
   }
-  globalThis.Slice = {
+  var __sliceKv = Object.freeze({
+    get: function(k) { return __slice_kv_get(String(k)); },
+    set: function(k, v, ttl) {
+      return __slice_kv_set(String(k), typeof v === "string" ? v : JSON.stringify(v), ttl || 0);
+    },
+    del: function(k) { return __slice_kv_del(String(k)); },
+    incr: function(k, d) { return __slice_kv_incr(String(k), d === undefined ? 1 : Number(d)); }
+  });
+  var __sliceApi = {
     request: function() {
       var t = __slice_http_tenant();
       return {
@@ -531,7 +569,7 @@
         typeof b === "object" &&
         (b instanceof Uint8Array || b instanceof ArrayBuffer || (b.buffer instanceof ArrayBuffer))
       ) {
-        return __slice_http_respond(s, __slice_toU8(b), ct || "application/octet-stream", "");
+        return __slice_http_respond(s, __toU8(b), ct || "application/octet-stream", "");
       }
       return __slice_http_respond(
         s,
@@ -541,49 +579,42 @@
       );
     },
     streamSSE: function(src, init) {
-      __loadShard(10);
-      return globalThis.Slice.streamSSE(src, init);
+      if (!__sliceLazyImpls.streamSSE) __loadShard(10);
+      return __sliceLazyImpls.streamSSE(src, init);
     },
     fetchSync: function(input, init) {
-      __loadShard(10);
-      return globalThis.Slice.fetchSync(input, init);
+      if (!__sliceLazyImpls.fetchSync) __loadShard(10);
+      return __sliceLazyImpls.fetchSync(input, init);
     },
     mockFetch: function(a, b, c) {
-      __loadShard(10);
-      return globalThis.Slice.mockFetch(a, b, c);
+      if (!__sliceLazyImpls.mockFetch) __loadShard(10);
+      return __sliceLazyImpls.mockFetch(a, b, c);
     },
     mockWebSocket: function(urlPattern, handlerOrSpec) {
-      __loadShard(7);
-      return globalThis.Slice.mockWebSocket(urlPattern, handlerOrSpec);
+      if (!__sliceLazyImpls.mockWebSocket) __loadShard(7);
+      return __sliceLazyImpls.mockWebSocket(urlPattern, handlerOrSpec);
     },
     onWebSocket: function(handler) {
-      __loadShard(7);
-      return globalThis.Slice.onWebSocket(handler);
+      if (!__sliceLazyImpls.onWebSocket) __loadShard(7);
+      return __sliceLazyImpls.onWebSocket(handler);
     },
     upgradeWebSocket: function(handlerOrOpts) {
-      __loadShard(7);
-      return globalThis.Slice.upgradeWebSocket(handlerOrOpts);
+      if (!__sliceLazyImpls.upgradeWebSocket) __loadShard(7);
+      return __sliceLazyImpls.upgradeWebSocket(handlerOrOpts);
     },
     connect: function(addr, opts) {
-      __loadShard(8);
-      return globalThis.Slice.connect(addr, opts);
+      if (!__sliceLazyImpls.connect) __loadShard(8);
+      return __sliceLazyImpls.connect(addr, opts);
     },
     mockSocket: function(addr, spec) {
-      __loadShard(8);
-      return globalThis.Slice.mockSocket(addr, spec);
+      if (!__sliceLazyImpls.mockSocket) __loadShard(8);
+      return __sliceLazyImpls.mockSocket(addr, spec);
     },
     waitUntil: function(f) {
       __wu.push(f);
-      __slice_mark_wait_until();
+      __hostMarkWaitUntil();
     },
-    kv: {
-      get: function(k) { return __slice_kv_get(String(k)); },
-      set: function(k, v, ttl) {
-        return __slice_kv_set(String(k), typeof v === "string" ? v : JSON.stringify(v), ttl || 0);
-      },
-      del: function(k) { return __slice_kv_del(String(k)); },
-      incr: function(k, d) { return __slice_kv_incr(String(k), d === undefined ? 1 : Number(d)); }
-    },
+    kv: __sliceKv,
     checkpoint: function() { return __slice_checkpoint(); },
     restore: function(id) { return __slice_restore(Number(id)); },
     releaseCheckpoint: function(id) { return __slice_release_checkpoint(Number(id)); },
@@ -601,11 +632,11 @@
         globalThis.__slice_active_http_server = {
           _handler: handler,
           _dispatchActiveHttpBridge: function() {
-            globalThis.__slice_dispatch_fetch(handler);
+            __dispatchFetch(handler);
           }
         };
-        if (typeof __slice_http_is_active === "function" && __slice_http_is_active()) {
-          globalThis.__slice_dispatch_fetch(handler);
+        if (__hostHttpIsActive()) {
+          __dispatchFetch(handler);
         }
       }
       if (typeof o.onListen === "function") {
@@ -633,7 +664,7 @@
         if (typeof methodProp === "symbol") return undefined;
         var m = String(methodProp);
         return Object.freeze(function(arg) {
-          return __slice_ext_call(extName, m, arg);
+          return __hostExtCall(extName, m, arg);
         });
       },
       set: function() { return false; },
@@ -642,7 +673,7 @@
       setPrototypeOf: function() { return false; }
     });
   }
-  Object.defineProperty(globalThis.Slice, "ext", {
+  Object.defineProperty(__sliceApi, "ext", {
     get: function() {
       if (__sliceExtProxy === null) {
         __sliceExtProxy = new Proxy(__sliceExtEmpty, {
@@ -661,22 +692,28 @@
     enumerable: true,
     configurable: false
   });
-  globalThis.Deno = globalThis.Deno || { serve: globalThis.Slice.serve };
-  globalThis.Bun = globalThis.Bun || { serve: globalThis.Slice.serve };
+  Object.freeze(__sliceApi);
+  Object.defineProperty(globalThis, "Slice", {
+    value: __sliceApi,
+    writable: false,
+    enumerable: true,
+    configurable: false
+  });
+  globalThis.Deno = globalThis.Deno || { serve: __sliceApi.serve };
+  globalThis.Bun = globalThis.Bun || { serve: __sliceApi.serve };
 
-  globalThis.__slice_builtins = Object.create(null);
+  var __sliceBuiltins = Object.create(null);
   const __casMiss = Symbol("cas_miss");
-  globalThis.__slice_cas_miss = __casMiss;
-  globalThis.__slice_cjs_require = function(id) {
-    const b = __slice_builtins[id];
+  function __cjsRequire(id) {
+    const b = __sliceBuiltins[id];
     if (b !== undefined) return b;
-    if (typeof __slice_cas_require === "function") {
-      const m = __slice_cas_require(id);
+    if (__hostCasRequire !== null) {
+      const m = __hostCasRequire(id);
       if (m !== __casMiss) return m;
     }
-    return __slice_load_builtin(id);
-  };
-  globalThis.require = __slice_cjs_require;
+    return __hostLoadBuiltin(id);
+  }
+  globalThis.require = __cjsRequire;
   globalThis.escape = function(str) {
     var s = String(str), out = "";
     for (var i = 0; i < s.length; i++) {
@@ -708,7 +745,7 @@
       get: function() {
         var raw = __origStackGet.call(this);
         var str = raw ? String(raw) : "";
-        var mapped = typeof __slice_map_error_stack === "function" ? __slice_map_error_stack(str) : str;
+        var mapped = typeof __hostMapErrorStack === "function" ? __hostMapErrorStack(str) : str;
         var name = (this && this.name) ? String(this.name) : "Error";
         var msg = (this && this.message) ? String(this.message) : "";
         var hdr = msg ? (name + ": " + msg) : name;
@@ -727,7 +764,7 @@
       var st = s === undefined ? 0 : (s < 0 ? Math.max(len + Number(s), 0) : Math.min(Number(s), len));
       var en = e === undefined ? len : (e < 0 ? Math.max(len + Number(e), 0) : Math.min(Number(e), len));
       var cnt = en > st ? (en - st) : 0;
-      if (cnt > 64) __slice_charge_mem(cnt * 8, Math.floor(cnt / 16) + 1);
+      if (cnt > 64) __hostChargeMem(cnt * 8, Math.floor(cnt / 16) + 1);
     }
     return __origArrFill.apply(this, arguments);
   };
@@ -741,7 +778,7 @@
   var __sliceStrRepeat = function(count) {
     var n = Number(count) || 0;
     var bytes = String(this).length * (n > 0 ? Math.floor(n) : 0);
-    if (bytes > 64) __slice_charge_mem(bytes, Math.floor(bytes / 64) + 1);
+    if (bytes > 64) __hostChargeMem(bytes, Math.floor(bytes / 64) + 1);
     return __origStrRepeat.call(this, count);
   };
   Object.defineProperty(String.prototype, "repeat", {
@@ -846,6 +883,17 @@
     return "";
   }
   Object.defineProperties(globalThis, {
+    __slice_to_esm: { value: __toEsm, writable: false, enumerable: false, configurable: false },
+    __slice_export_star: { value: __exportStar, writable: false, enumerable: false, configurable: false },
+    __slice_mark_lazy_inited: { value: __markLazyInited, writable: false, enumerable: false, configurable: false },
+    __slice_dispatch_fetch: { value: __dispatchFetch, writable: false, enumerable: false, configurable: false },
+    __slice_set_als_wrap: { value: __setAlsWrap, writable: false, enumerable: false, configurable: false },
+    __slice_toU8: { value: __toU8, writable: false, enumerable: false, configurable: false },
+    __slice_concatU8: { value: __concatU8, writable: false, enumerable: false, configurable: false },
+    __slice_builtins: { value: __sliceBuiltins, writable: false, enumerable: false, configurable: false },
+    __slice_cas_miss: { value: __casMiss, writable: false, enumerable: false, configurable: false },
+    __slice_cjs_require: { value: __cjsRequire, writable: false, enumerable: false, configurable: false },
+    __slice_reg_lazy: { value: __regLazy, writable: false, enumerable: false, configurable: false },
     __slice_check_ses: { value: __checkSes, writable: false, enumerable: false, configurable: false },
     __slice_sync_process_env: { value: __syncProcessEnv, writable: false, enumerable: false, configurable: false },
     __slice_set_det_mode: { value: __setDetMode, writable: false, enumerable: false, configurable: false },

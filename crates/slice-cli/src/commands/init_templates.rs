@@ -13,6 +13,10 @@ declare var process: {
     exit(code?: number): never;
 };
 
+/**
+ * Reads an OCap-granted environment variable. Throws `TypeError` for missing/non-string keys
+ * and returns synthetic `"production"` for `"NODE_ENV"` unless explicitly overridden (matching `process.env.NODE_ENV`).
+ */
 declare function env(key: string): string;
 
 declare namespace WinterTC {
@@ -31,6 +35,7 @@ declare namespace Slice {
 
     interface SandboxEvalOptions {
         tenantId?: string;
+        /** CPU fuel budget for the child sandbox (clamped to parent remaining fuel; when omitted, reserves a parent margin so a runaway child cannot terminate the parent). */
         fuel?: number;
         memoryBytes?: number;
         allowRead?: string[];

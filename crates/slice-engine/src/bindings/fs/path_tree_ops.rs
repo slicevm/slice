@@ -16,7 +16,8 @@ use std::sync::Arc;
 pub(super) fn register_fs_path_tree_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_rename_sync"),
         2,
         NativeFunction::from_fn_ptr(|_this, args, context| {
@@ -279,7 +280,8 @@ pub(super) fn register_fs_path_tree_host_functions(ctx: &mut boa_engine::Context
         }),
     );
 
-    let _ = ctx.register_global_builtin_callable(
+    crate::bindings::helpers::register_immutable_host_fn(
+        ctx,
         js_string!("__slice_fs_rm_sync"),
         1,
         NativeFunction::from_fn_ptr(|_this, args, context| {

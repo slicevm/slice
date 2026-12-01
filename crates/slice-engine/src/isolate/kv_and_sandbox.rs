@@ -245,7 +245,17 @@ impl SliceIsolate {
             .compartment
             .memory_limit_bytes
             .saturating_sub(parent_effective_used);
-        let child_fuel = opts.fuel.unwrap_or(parent_rem_fuel).min(parent_rem_fuel);
+        let child_fuel = match opts.fuel {
+            Some(explicit) => explicit.min(parent_rem_fuel),
+            None => {
+                // Reserve a parent fuel margin when child fuel is unspecified so a runaway child
+                // returns `{ ok: false, violation }` instead of killing the parent isolate (#241).
+                let reserve = (parent_rem_fuel / 4)
+                    .clamp(1_024, 64_000)
+                    .min(parent_rem_fuel.saturating_sub(1));
+                parent_rem_fuel.saturating_sub(reserve)
+            }
+        };
 
         // Attenuate child CapabilityToken strictly against parent's capabilities via canonical OCap lattice
         let mut child_caps =
@@ -395,6 +405,10 @@ impl SliceIsolate {
                         &child_iso.denied_capabilities[metrics.denied_capabilities.len()..],
                     );
                 }
+                propagate_child_denials(
+                    &mut self.denied_capabilities,
+                    &metrics.denied_capabilities,
+                );
                 let _ = self.compartment.consume_fuel(metrics.fuel_consumed.max(1));
                 let post_child_kv_bytes = edge_kv_tenant_tree_bytes(&child_tenant);
                 let post_shared_vfs_bytes = if !has_isolated_sub_tenant {
@@ -464,7 +478,8 @@ impl SliceIsolate {
                     .compartment
                     .consume_fuel(child_iso.compartment.fuel_consumed.max(1));
                 let raw_stdout = std::mem::take(&mut child_iso.stdout);
-                let safe_stdout = if child_iso.egress_audit_secrets.is_empty() {
+                let raw_stdout_len = raw_stdout.len();
+                let safe_stdout: Vec<String> = if child_iso.egress_audit_secrets.is_empty() {
                     raw_stdout
                 } else {
                     raw_stdout
@@ -472,6 +487,22 @@ impl SliceIsolate {
                         .filter(|line| child_iso.verify_egress_not_leaked(line).is_ok())
                         .collect()
                 };
+                if matches!(violation, SandboxViolation::EgressSecretLeakBlocked { .. })
+                    || safe_stdout.len() < raw_stdout_len
+                {
+                    let dlp_summary =
+                        "blocked from exfiltrating a registered audit secret (EGRESS_SECRET_LEAK_BLOCKED)"
+                            .to_string();
+                    if child_iso.denied_capabilities.len() < 64
+                        && !child_iso.denied_capabilities.contains(&dlp_summary)
+                    {
+                        child_iso.denied_capabilities.push(dlp_summary);
+                    }
+                }
+                propagate_child_denials(
+                    &mut self.denied_capabilities,
+                    &child_iso.denied_capabilities,
+                );
                 SandboxEvalOutcome {
                     ok: false,
                     exit_code: None,
@@ -513,5 +544,21 @@ impl SliceIsolate {
             );
         }
         outcome
+    }
+}
+
+fn propagate_child_denials(parent_denials: &mut Vec<String>, child_denials: &[String]) {
+    for entry in child_denials {
+        if parent_denials.len() >= 64 {
+            break;
+        }
+        let prefixed = if entry.starts_with("evalSandbox: ") {
+            entry.clone()
+        } else {
+            format!("evalSandbox: {entry}")
+        };
+        if !parent_denials.contains(&prefixed) {
+            parent_denials.push(prefixed);
+        }
     }
 }
