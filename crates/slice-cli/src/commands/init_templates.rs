@@ -35,7 +35,7 @@ declare namespace Slice {
 
     interface SandboxEvalOptions {
         tenantId?: string;
-        /** CPU fuel budget for the child sandbox (clamped to parent remaining fuel; when omitted, reserves a parent margin so a runaway child cannot terminate the parent). */
+        /** CPU fuel budget for the child sandbox (clamped to parent remaining fuel; a child without its own `fuel` shares the parent run's budget minus a small parent reserve, so pass `fuel` when the parent still has work to do after the child). */
         fuel?: number;
         memoryBytes?: number;
         allowRead?: string[];
@@ -62,6 +62,7 @@ declare namespace Slice {
         returnJson: string | null;
         stdout: string[];
         fuelUsed: number;
+        childFuelUsed: number;
         memoryUsedBytes: number;
         peakMemoryBytes: number;
         spawnTimeNs: number;

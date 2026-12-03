@@ -160,7 +160,7 @@ Slice includes a comprehensive Linux `x86_64` Docker benchmark suite ([`tests/`]
 | **500-Module Monorepo Cold Boot (`stat()` Calls)** | **`3.26 ms` (`0 stat()`)** | `12.72 ms` (`500+ stat`) | `41.80 ms` (`500+ stat`) | `70.38 ms` (`1,500+ stat`) | **`3.9x` faster than Bun / `21.6x` Node.js** |
 | **HTTP/1.1 Keep-Alive Throughput (`16k` Reqs)** | **`144,593 req/s`** (Tier-0)<br>**`145,947 req/s`** (Tier-1) | `99,591 req/s` | `93,865 req/s` | `56,458 req/s` | **`1.45x` (`Tier-0`) / `1.47x` (`Tier-1`) vs `Bun.serve`** |
 | **Peak Process Memory (`Max RSS` Across Suite)** | **`13.75 - 22.50 MB`** | `36.00 - 48.00 MB` | `45.59 - 62.22 MB` | `68.97 - 90.35 MB` | **`1.5x-2.4x` less than Bun / `3.9x-6.8x` less than Node** |
-| **Multi-Tenant Security Containment** | **`5 / 5 PASS`** (OCap+SES+Fuel+DLP) | `0 / 5` (Ambient) | `2 / 5` (Coarse CLI) | `0 / 5` (Ambient) | **Hardware & Language Zero-Trust Isolation** |
+| **Multi-Tenant Security Containment** | **`6 / 6 PASS`** (OCap+SES+Fuel+DLP) | `0 / 6` (Ambient) | `2 / 6` (Coarse CLI) | `0 / 6` (Ambient) | **Hardware & Language Zero-Trust Isolation** |
 
 #### 2. Real-Life Workload Summary by Domain (All 33 Workloads Aggregated)
 

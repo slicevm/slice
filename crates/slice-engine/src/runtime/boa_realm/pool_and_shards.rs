@@ -130,6 +130,7 @@ pub(crate) fn create_bare_boa_realm_for_tenant(tenant_id: &str) -> WarmBoaRealm 
         registered_host_groups: 0,
         has_pending_wu: false,
         virgin_prewarmed: false,
+        pre_eval_global_sig: None,
     }
 }
 

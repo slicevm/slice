@@ -48,7 +48,7 @@ pub(crate) fn print_usage() {
         "  slice microvm-bench [--tenants=1000] [--json]  Run 1,000-tenant MicroVM cold-start & density benchmark"
     );
     println!(
-        "  slice verify-security                          Run 5-vector OCap, SES, and Fuel containment verification"
+        "  slice verify-security                          Run 6-vector OCap, SES, Fuel, and bridge-integrity verification"
     );
     println!(
         "  slice info                                     Display runtime architecture and active kernel rings"

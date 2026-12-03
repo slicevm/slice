@@ -1649,3 +1649,52 @@ runStream();
     let _ = server_handle.join();
     assert_eq!(m.stdout, vec![(2100 * 16384).to_string()]);
 }
+
+#[test]
+fn test_v0154_wave2_worker_global_this_isolation_across_pooled_jobs() {
+    let code = r#"
+const { Worker } = require("node:worker_threads");
+
+function runWorker(script) {
+    return new Promise((resolve, reject) => {
+        const w = new Worker(script, { eval: true });
+        w.on("message", (msg) => {
+            w.terminate();
+            resolve(msg);
+        });
+        w.on("error", reject);
+    });
+}
+
+async function main() {
+    const r1 = await runWorker(`
+        const { parentPort } = require("node:worker_threads");
+        globalThis.workerLeak = "dirty";
+        globalThis.fetch = () => "fake-worker-fetch";
+        parentPort.postMessage("mutated");
+    `);
+    const r2 = await runWorker(`
+        const { parentPort } = require("node:worker_threads");
+        parentPort.postMessage(JSON.stringify({
+            leakType: typeof globalThis.workerLeak,
+            fetchHasFake: String(globalThis.fetch).includes("fake-worker-fetch")
+        }));
+    `);
+    console.log(JSON.stringify({ r1, r2: JSON.parse(r2) }));
+}
+main();
+"#;
+
+    let m = run_source_isolated(
+        "v0154-worker-isolation",
+        code,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        16 * 1024 * 1024,
+    )
+    .expect("worker isolation test should succeed");
+    assert_eq!(
+        m.stdout,
+        vec![r#"{"r1":"mutated","r2":{"leakType":"undefined","fetchHasFake":false}}"#]
+    );
+}

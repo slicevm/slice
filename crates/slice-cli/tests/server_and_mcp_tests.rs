@@ -2245,3 +2245,363 @@ fn test_v0153_wave3_mcp_instructions_resources_and_timeout_schema() {
         .unwrap();
     assert!(eval_tool["inputSchema"]["properties"]["timeoutMs"].is_object());
 }
+
+#[test]
+fn test_v0154_wave2_mcp_global_this_isolation_and_tla_reuse() {
+    use crate::diagnostics::handle_mcp_jsonrpc_line;
+    use slice_engine::SliceIsolate;
+    use slice_sandbox::CapabilityToken;
+
+    let mut isolate = SliceIsolate::spawn(
+        "mcp-v0154-iso",
+        252,
+        CapabilityToken::pure_compute(),
+        2_000_000,
+        16 * 1024 * 1024,
+    );
+
+    let parse_payload = |raw: &str| -> serde_json::Value {
+        let env: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let text = env["result"]["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap()
+    };
+
+    // 1. Call 1 adds a property on globalThis; Call 2 must not observe it.
+    let c1 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "globalThis.marker = 'set'; 'done'" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    assert_eq!(parse_payload(&c1)["ok"], true);
+
+    let c2 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "JSON.stringify([typeof globalThis.marker, typeof marker])" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    let p2 = parse_payload(&c2);
+    assert_eq!(p2["ok"], true, "call 2 failed: {}", c2);
+    assert_eq!(p2["returnValue"], r#"["undefined","undefined"]"#);
+
+    // 2. Call 3 shadows built-in fetch; Call 4 must see the real OCap-gated fetch.
+    let c3 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "globalThis.fetch = () => 'fake'; 'shadowed'" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    assert_eq!(parse_payload(&c3)["ok"], true);
+
+    let c4 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "const s = String(fetch); let blocked = false; try { await fetch('https://example.com'); } catch (e) { blocked = true; } JSON.stringify({ hasFake: s.includes('fake'), blocked })" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    let p4 = parse_payload(&c4);
+    assert_eq!(p4["ok"], true, "call 4 failed: {}", c4);
+    assert_eq!(p4["returnValue"], r#"{"hasFake":false,"blocked":true}"#);
+
+    // 3. Call 5 overwrites console.log; Call 6 must still capture stdout.
+    let c5 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "console.log = () => {}; 'muted'" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    assert_eq!(parse_payload(&c5)["ok"], true);
+
+    let c6 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "console.log('restored-log'); 'ok'" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    let p6 = parse_payload(&c6);
+    assert_eq!(p6["ok"], true, "call 6 failed: {}", c6);
+    assert_eq!(p6["stdout"], serde_json::json!(["restored-log"]));
+
+    // 4. Clean top-level await calls succeed and do not leak __slice_tla_v.
+    let c7 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "const v = await Promise.resolve('secret-tla'); v" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    assert_eq!(parse_payload(&c7)["returnValue"], "secret-tla");
+
+    let c8 = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": { "name": "slice_eval_ts", "arguments": { "code": "typeof globalThis.__slice_tla_v" } }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    assert_eq!(parse_payload(&c8)["returnValue"], "undefined");
+}
+
+#[test]
+fn test_v0154_wave2_nested_eval_sandbox_child_fuel_attribution_and_docs() {
+    use crate::diagnostics::handle_mcp_jsonrpc_line;
+    use slice_engine::{SandboxEvalOptions, SliceIsolate};
+    use slice_sandbox::CapabilityToken;
+
+    let mut isolate = SliceIsolate::spawn(
+        "mcp-v0154-fuel",
+        254,
+        CapabilityToken::pure_compute(),
+        2_000_000,
+        16 * 1024 * 1024,
+    );
+
+    // 1. Parent runs an infinite-loop child evalSandbox and then exhausts its own fuel:
+    // violation message must attribute child fuel consumption.
+    let nested_raw = handle_mcp_jsonrpc_line(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "slice_eval_ts",
+                "arguments": {
+                    "code": "const r = Slice.evalSandbox('while (true) {}', { fuel: 25000 }); console.log('child_ok=' + r.ok); let s = 0; while (true) { s++; }",
+                    "fuel": 60000
+                }
+            }
+        })
+        .to_string(),
+        &mut isolate,
+    )
+    .unwrap();
+    let nested_env: serde_json::Value = serde_json::from_str(&nested_raw).unwrap();
+    assert_eq!(nested_env["result"]["isError"], true, "got: {}", nested_raw);
+    let nested_payload: serde_json::Value =
+        serde_json::from_str(nested_env["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let violation_str = nested_payload["violation"].as_str().unwrap_or("");
+    assert!(
+        violation_str.contains("evalSandbox children used"),
+        "expected child fuel attribution in violation, got: {}",
+        violation_str
+    );
+    assert!(
+        nested_payload["stdout"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("child_ok=false")),
+        "expected pre-violation stdout to include child_ok=false, got: {:?}",
+        nested_payload["stdout"]
+    );
+
+    // 2. Non-exhausted parent reports child_fuel_used > 0 on SandboxEvalOutcome.
+    let ok_res = isolate.eval_sandbox(
+        "const r = Slice.evalSandbox('let x = 0; for (let i = 0; i < 200; i++) x += i; x', { fuel: 50000 }); JSON.stringify({ ok: r.ok, fuelUsed: r.fuelUsed, childFuelUsed: r.childFuelUsed })",
+        SandboxEvalOptions::default(),
+    );
+    assert!(ok_res.ok, "expected ok=true, got: {:?}", ok_res);
+    assert!(
+        ok_res.child_fuel_used > 0,
+        "expected parent child_fuel_used > 0, got: {:?}",
+        ok_res
+    );
+
+    // 3. MCP docs and slice.d.ts document the shared fuel budget and childFuelUsed.
+    let docs_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"slice://docs/sandbox"}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let docs_val: serde_json::Value = serde_json::from_str(&docs_raw).unwrap();
+    let docs_txt = docs_val["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(
+        docs_txt.contains("shares the parent run's fuel budget"),
+        "expected shared-budget note in slice://docs/sandbox"
+    );
+
+    let dts_raw = handle_mcp_jsonrpc_line(
+        r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"slice://types/slice.d.ts"}}"#,
+        &mut isolate,
+    )
+    .unwrap();
+    let dts_val: serde_json::Value = serde_json::from_str(&dts_raw).unwrap();
+    let dts_txt = dts_val["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(dts_txt.contains("childFuelUsed: number"));
+}
+
+#[test]
+fn test_v0154_wave2_cli_run_pre_violation_stdout_and_help_6_vector() {
+    use std::process::Command;
+
+    if let Ok(mode) = std::env::var("SLICE_TEST_V0154_CLI_MODE") {
+        match mode.as_str() {
+            "help" => {
+                crate::commands::usage_and_info::print_usage();
+                return;
+            }
+            "plain_fuel" => {
+                let path = std::env::var("SLICE_TEST_V0154_SCRIPT").unwrap();
+                let res = cmd_run(&[path, "--fuel=5000".to_string()]);
+                if let Err(e) = res {
+                    eprintln!("ERR:{}", e);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "json_fuel" => {
+                let path = std::env::var("SLICE_TEST_V0154_SCRIPT").unwrap();
+                let res = cmd_run(&[path, "--fuel=5000".to_string(), "--json".to_string()]);
+                if let Err(e) = res {
+                    eprintln!("ERR:{}", e);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "dlp" => {
+                let path = std::env::var("SLICE_TEST_V0154_SCRIPT").unwrap();
+                let res = cmd_run(&[
+                    path,
+                    "--audit-egress=sk_live_secret_255_blocked".to_string(),
+                ]);
+                if let Err(e) = res {
+                    eprintln!("ERR:{}", e);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    let run_child = |mode: &str, script: Option<&std::path::Path>| -> std::process::Output {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.env("SLICE_TEST_V0154_CLI_MODE", mode)
+            .arg("--exact")
+            .arg("cli_tests::server_and_mcp_tests::test_v0154_wave2_cli_run_pre_violation_stdout_and_help_6_vector")
+            .arg("--nocapture");
+        if let Some(p) = script {
+            cmd.env("SLICE_TEST_V0154_SCRIPT", p);
+        }
+        cmd.output().expect("spawn self-reexec child test")
+    };
+
+    // 1. slice --help documents 6-vector audit (issue #253).
+    let help_out = run_child("help", None);
+    assert!(help_out.status.success());
+    let help_stdout = String::from_utf8_lossy(&help_out.stdout);
+    assert!(
+        help_stdout.contains("6-vector"),
+        "expected 6-vector in slice --help, got:\n{}",
+        help_stdout
+    );
+    assert!(
+        !help_stdout.contains("5-vector"),
+        "unexpected stale 5-vector in slice --help"
+    );
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("slice_v0154_wave2_cli_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    // 2. Plain `slice run` flushes pre-violation console.log on CPU fuel exhaustion (#255).
+    let fuel_script = tmp_dir.join("fuel_stdout.ts");
+    std::fs::write(
+        &fuel_script,
+        "console.log('before-fuel-255');\nlet x = 0;\nwhile (true) { x++; }\n",
+    )
+    .unwrap();
+
+    let plain_out = run_child("plain_fuel", Some(&fuel_script));
+    assert!(
+        !plain_out.status.success(),
+        "expected non-zero exit on fuel exhaustion"
+    );
+    let plain_stdout = String::from_utf8_lossy(&plain_out.stdout);
+    let plain_stderr = String::from_utf8_lossy(&plain_out.stderr);
+    assert!(
+        plain_stdout.contains("before-fuel-255"),
+        "expected pre-violation stdout in plain mode, stdout={:?} stderr={:?}",
+        plain_stdout,
+        plain_stderr
+    );
+    assert!(
+        plain_stderr.contains("CPU instruction fuel limit"),
+        "expected CPU fuel violation on stderr, got: {:?}",
+        plain_stderr
+    );
+
+    // 3. `slice run --json` includes pre-violation stdout and childFuelUsed (#255 & #254).
+    let json_out = run_child("json_fuel", Some(&fuel_script));
+    assert!(!json_out.status.success());
+    let json_stdout = String::from_utf8_lossy(&json_out.stdout);
+    let json_line = json_stdout
+        .lines()
+        .find(|l| l.trim_start().starts_with('{'))
+        .unwrap_or(&json_stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(json_line).expect("valid JSON on violation");
+    assert_eq!(parsed["ok"], false);
+    assert!(
+        parsed["stdout"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("before-fuel-255")),
+        "expected pre-violation stdout in --json, got: {}",
+        json_line
+    );
+    assert!(parsed.get("childFuelUsed").is_some());
+
+    // 4. DLP-safe pre-violation stdout: safe lines print, audited secret lines stay blocked (#255).
+    let dlp_script = tmp_dir.join("dlp_stdout.ts");
+    std::fs::write(
+        &dlp_script,
+        "console.log('safe-line-255');\nconsole.log('leak=sk_live_secret_255_blocked');\n",
+    )
+    .unwrap();
+    let dlp_out = run_child("dlp", Some(&dlp_script));
+    assert!(!dlp_out.status.success(), "expected DLP violation exit");
+    let dlp_stdout = String::from_utf8_lossy(&dlp_out.stdout);
+    let dlp_stderr = String::from_utf8_lossy(&dlp_out.stderr);
+    assert!(
+        dlp_stdout.contains("safe-line-255"),
+        "expected safe pre-violation line to flush, stdout={:?}",
+        dlp_stdout
+    );
+    assert!(
+        !dlp_stdout.contains("sk_live_secret_255_blocked"),
+        "audited secret must never flush to stdout, stdout={:?}",
+        dlp_stdout
+    );
+    assert!(
+        dlp_stderr.contains("EGRESS_SECRET_LEAK_BLOCKED"),
+        "expected EGRESS_SECRET_LEAK_BLOCKED on stderr, got: {:?}",
+        dlp_stderr
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

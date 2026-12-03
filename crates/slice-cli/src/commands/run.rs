@@ -119,26 +119,33 @@ fn execute_configured_cli_isolate<'a>(
     let mut metrics = match exec_res {
         Ok(m) => m,
         Err(violation) => {
+            let safe_stdout = isolate.safe_stdout();
+            let formatted_violation = isolate.format_violation(&violation);
             if json_output {
                 LAST_CLI_EXIT_CODE.store(1, Ordering::Relaxed);
                 let payload = serde_json::json!({
                     "ok": false,
                     "exitCode": serde_json::Value::Null,
                     "processExited": false,
-                    "stdout": Vec::<String>::new(),
+                    "stdout": safe_stdout,
                     "returnValue": "undefined",
                     "returnJson": serde_json::Value::Null,
                     "error": serde_json::Value::Null,
-                    "violation": violation.to_string(),
+                    "violation": formatted_violation,
                     "deniedCapabilities": isolate.denied_capabilities(),
                     "artifacts": written_artifacts,
                     "skippedArtifacts": skipped_artifacts,
                     "fuelUsed": isolate.compartment.fuel_consumed,
+                    "childFuelUsed": isolate.child_fuel_consumed,
                     "memoryUsedBytes": pre_drain_mem,
                 });
                 println!("{}", payload);
+            } else if !quiet {
+                for line in &safe_stdout {
+                    println!("{}", line);
+                }
             }
-            return Err(violation.into());
+            return Err(anyhow::anyhow!("{}", formatted_violation));
         }
     };
     if isolate.denied_capabilities.len() > metrics.denied_capabilities.len() {
@@ -188,6 +195,7 @@ fn execute_configured_cli_isolate<'a>(
             "artifacts": written_artifacts,
             "skippedArtifacts": skipped_artifacts,
             "fuelUsed": metrics.fuel_consumed,
+            "childFuelUsed": metrics.child_fuel_consumed,
             "memoryUsedBytes": metrics.memory_used_bytes,
             "totalTimeUs": metrics.total_time_ns as f64 / 1_000.0,
         });
@@ -669,8 +677,20 @@ pub(crate) fn cmd_run(args: &[String]) -> Result<()> {
                         );
                     }
                 }
-                let reload_metrics = exec_res
-                    .map_err(|v| anyhow::anyhow!("Sandbox containment violation: {}", v))?;
+                let reload_metrics = match exec_res {
+                    Ok(m) => m,
+                    Err(v) => {
+                        if !quiet {
+                            for line in isolate.safe_stdout() {
+                                println!("{}", line);
+                            }
+                        }
+                        return Err(anyhow::anyhow!(
+                            "Sandbox containment violation: {}",
+                            isolate.format_violation(&v)
+                        ));
+                    }
+                };
                 Ok((bundled_source, reload_metrics))
             })();
 
