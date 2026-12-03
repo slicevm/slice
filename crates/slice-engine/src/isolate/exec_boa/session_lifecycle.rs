@@ -98,6 +98,7 @@ fn scrub_after_prewarm(realm: &mut WarmBoaRealm, prewarm_flags: (bool, bool, boo
     BOA_UNHANDLED_REJECTIONS.with(|u| u.borrow_mut().clear());
     BOA_UNCAUGHT_ERROR.with(|e| *e.borrow_mut() = None);
     crate::boa_realm::BOA_ARTIFACT_LIMITS.with(|a| *a.borrow_mut() = None);
+    crate::boa_realm::BOA_CHILD_FUEL_USED.with(|f| f.set(0));
     BOA_LAST_OCAP_VIOLATION.with(|v| *v.borrow_mut() = None);
     BOA_DENIED_CAPABILITIES.with(|d| d.borrow_mut().clear());
     BOA_VIOLATION.with(|v| *v.borrow_mut() = None);
@@ -556,6 +557,18 @@ impl SliceIsolate {
         limits.set_wall_clock_limit_ms(self.max_wall_clock_ms);
         limits.set_recursion_limit(512);
         realm.ctx.set_interrupt_flag(self.interrupt_flag.clone());
+        if self.isolate_globals_per_eval {
+            let g = realm.ctx.global_object();
+            let g_sig = crate::boa_realm::proto_sig(&g);
+            let c_sig = g
+                .get(boa_engine::js_string!("console"), &mut realm.ctx)
+                .ok()
+                .and_then(|v| v.as_object())
+                .map(|o| crate::boa_realm::proto_sig(&o));
+            realm.pre_eval_global_sig = Some((g_sig, c_sig));
+        } else {
+            realm.pre_eval_global_sig = None;
+        }
     }
 
     #[inline]

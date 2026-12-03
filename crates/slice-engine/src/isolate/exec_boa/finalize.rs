@@ -164,6 +164,20 @@ impl SliceIsolate {
                             .global_object()
                             .get(boa_engine::js_string!("__slice_tla_v"), &mut realm.ctx)
                             .unwrap_or_default();
+                        let _ = realm.ctx.global_object().set(
+                            boa_engine::js_string!("__slice_tla_v"),
+                            boa_engine::JsValue::undefined(),
+                            false,
+                            &mut realm.ctx,
+                        );
+                        let _ = realm.ctx.global_object().delete_property_or_throw(
+                            boa_engine::js_string!("__slice_tla_v"),
+                            &mut realm.ctx,
+                        );
+                        let _ = realm.ctx.global_object().delete_property_or_throw(
+                            boa_engine::js_string!("__slice_tla_st"),
+                            &mut realm.ctx,
+                        );
                         if st == 1 {
                             val = tla_v;
                         } else if !has_process_exit() {
@@ -292,6 +306,20 @@ impl SliceIsolate {
             pending_violation = Some(ocap_v);
         }
 
+        let quarantine_mutated_globals =
+            if let Some((g_before, c_before)) = realm.pre_eval_global_sig.take() {
+                let g = realm.ctx.global_object();
+                let g_after = crate::boa_realm::proto_sig(&g);
+                let c_after = g
+                    .get(boa_engine::js_string!("console"), &mut realm.ctx)
+                    .ok()
+                    .and_then(|v| v.as_object())
+                    .map(|o| crate::boa_realm::proto_sig(&o));
+                g_after != g_before || c_after != c_before
+            } else {
+                false
+            };
+
         let wu_queued = BOA_WAIT_UNTIL_COUNT.with(|c| c.get());
         let clear_wu_and_release = |mut r: WarmBoaRealm| {
             BOA_FUEL_BUDGET.with(|f| f.set((0, u64::MAX)));
@@ -301,7 +329,11 @@ impl SliceIsolate {
                 r.has_pending_wu = false;
                 BOA_WAIT_UNTIL_COUNT.with(|c| c.set(0));
             }
-            release_warm_boa_realm(r);
+            if quarantine_mutated_globals {
+                drop(r);
+            } else {
+                release_warm_boa_realm(r);
+            }
         };
 
         if !ses_mutated_target.is_empty() {
@@ -314,6 +346,13 @@ impl SliceIsolate {
                 tenant_id: self.compartment.tenant_id.clone(),
                 intrinsic: ses_mutated_target,
             });
+        }
+        if (final_exec_dirty & crate::boa_realm::EXEC_DIRTY_CHILD_FUEL) != 0 {
+            let child_fuel_delta = crate::boa_realm::BOA_CHILD_FUEL_USED.with(|f| f.replace(0));
+            if child_fuel_delta > 0 {
+                self.child_fuel_consumed =
+                    self.child_fuel_consumed.saturating_add(child_fuel_delta);
+            }
         }
         let initial_mem_used = flags.initial_mem_used;
         let baseline_mem_used = initial_mem_used.min(4096);
@@ -422,7 +461,11 @@ impl SliceIsolate {
             }
         };
 
-        release_warm_boa_realm(realm);
+        if quarantine_mutated_globals {
+            drop(realm);
+        } else {
+            release_warm_boa_realm(realm);
+        }
         result
     }
 }

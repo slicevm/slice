@@ -544,7 +544,7 @@ fn test_wave5_space_vs_equals_flag_parity_byte_units_and_fail_closed_validation(
     .expect("slice pack with space-separated --entry and --static");
     assert!(out_cas.is_file());
 
-    cmd_doctor().expect("slice doctor 5/5 containment check");
+    cmd_doctor().expect("slice doctor 6/6 containment check");
     cmd_mcp(&["--smoke-test".to_string()]).expect("slice mcp --smoke-test verified JSON-RPC");
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -110,7 +110,7 @@ fn worker_pool_thread_loop(
     {
         let mut realm = crate::boa_realm::acquire_warm_boa_realm();
         crate::boa_realm::ensure_realm_shards(&mut realm, (1 << 8) | (1 << 2), true);
-        crate::boa_realm::release_warm_boa_realm(realm);
+        crate::boa_realm::release_prewarmed_boa_realm(realm);
     }
     if let Some(r_tx) = ready_notify {
         let _ = r_tx.send(());
@@ -202,6 +202,7 @@ fn run_pooled_worker_job(job: WorkerJob, self_job_tx: &Sender<WorkerJob>) {
         ));
     }
     child_isolate.egress_audit_secrets = job.parent_egress_secrets;
+    child_isolate.isolate_globals_per_eval = true;
 
     let mut worker_unwind_guard = WorkerTurnUnwindGuard { armed: true };
     let child_fuel_cap = job.child_fuel;

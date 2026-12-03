@@ -125,6 +125,9 @@ pub(super) fn register_sandbox_eval_and_syntax_host_functions(ctx: &mut boa_engi
                 });
             }
             if outcome.fuel_used > 0 {
+                crate::boa_realm::BOA_CHILD_FUEL_USED
+                    .with(|cf| cf.set(cf.get().saturating_add(outcome.fuel_used)));
+                crate::boa_realm::mark_exec_dirty(crate::boa_realm::EXEC_DIRTY_CHILD_FUEL);
                 let remaining_after = crate::boa_realm::BOA_FUEL_BUDGET.with(|f| {
                     let (used, limit) = f.get();
                     let next_used = used.saturating_add(outcome.fuel_used);
@@ -528,6 +531,11 @@ fn sandbox_outcome_to_js_object(
         .property(js_string!("violation"), viol_val, attr)
         .property(js_string!("deniedCapabilities"), denied_caps_arr, attr)
         .property(js_string!("fuelUsed"), outcome.fuel_used as f64, attr)
+        .property(
+            js_string!("childFuelUsed"),
+            outcome.child_fuel_used as f64,
+            attr,
+        )
         .property(
             js_string!("memoryUsedBytes"),
             outcome.memory_used_bytes as f64,

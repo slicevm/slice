@@ -226,7 +226,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_benchmarks.ps1
 | `slice mcp` | Start the built-in JSON-RPC 2.0 Model Context Protocol server over stdio. |
 | `slice repl` | Start an interactive SES-locked TypeScript/JavaScript shell. |
 | `slice doctor` / `slice info` | Inspect host kernel `io_uring`/`IOCP` rings, hardware isolation, and runtime build info. |
-| `slice verify-security` | Run the 5-vector OCap, SES prototype lockdown, and CPU fuel containment checks. |
+| `slice verify-security` | Run the 6-vector OCap, SES prototype lockdown, bridge-integrity, and CPU fuel containment checks. |
 | `slice microvm-bench` | Benchmark 1,000-tenant isolate cold-start latency, density, and memory footprint. |
 
 ---

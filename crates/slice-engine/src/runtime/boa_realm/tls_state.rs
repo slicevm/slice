@@ -21,6 +21,7 @@ pub(crate) const EXEC_DIRTY_REJECTIONS: u8 = 1 << 1;
 pub(crate) const EXEC_DIRTY_UNCAUGHT: u8 = 1 << 2;
 pub(crate) const EXEC_DIRTY_CHILD_PROC: u8 = 1 << 3;
 pub(crate) const EXEC_DIRTY_ARGV: u8 = 1 << 4;
+pub(crate) const EXEC_DIRTY_CHILD_FUEL: u8 = 1 << 5;
 
 pub(crate) const REALM_CTL_RESET_MT: i32 = 0;
 pub(crate) const REALM_CTL_SET_DET_MODE: i32 = 1;
@@ -66,6 +67,7 @@ pub(crate) struct WarmBoaRealm {
     pub(crate) registered_host_groups: u8,
     pub(crate) has_pending_wu: bool,
     pub(crate) virgin_prewarmed: bool,
+    pub(crate) pre_eval_global_sig: Option<(SesProtoSig, Option<SesProtoSig>)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -273,6 +275,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     pub(crate) static BOA_ARTIFACT_LIMITS: std::cell::RefCell<Option<(String, crate::isolate::DrainLimits)>> =
         const { std::cell::RefCell::new(None) };
+    pub(crate) static BOA_CHILD_FUEL_USED: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
 }
 
 #[inline]

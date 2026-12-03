@@ -66,6 +66,8 @@ pub struct ExecutionMetrics {
     pub process_exited: bool,
     #[serde(default)]
     pub denied_capabilities: Vec<String>,
+    #[serde(default)]
+    pub child_fuel_consumed: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +133,8 @@ pub struct SliceIsolate {
     pub(crate) extensions: Option<crate::extensions::ExtensionRegistry>,
     pub denied_capabilities: Vec<String>,
     pub(crate) artifact_limits: Option<(String, DrainLimits)>,
+    pub(crate) isolate_globals_per_eval: bool,
+    pub child_fuel_consumed: u64,
 }
 
 impl SliceIsolate {
@@ -178,6 +182,8 @@ impl SliceIsolate {
             extensions: None,
             denied_capabilities: Vec::new(),
             artifact_limits: None,
+            isolate_globals_per_eval: false,
+            child_fuel_consumed: 0,
         }
     }
 
@@ -230,6 +236,33 @@ impl SliceIsolate {
     #[inline]
     pub fn clear_artifact_limits(&mut self) {
         self.artifact_limits = None;
+    }
+
+    /// Returns captured `stdout` lines filtered through Ring 4 Egress DLP whenever audit secrets
+    /// are configured, so CLI/REPL/MCP callers can safely print pre-violation logs (`#255`).
+    pub fn safe_stdout(&self) -> Vec<String> {
+        if self.egress_audit_secrets.is_empty() {
+            return self.stdout.clone();
+        }
+        self.stdout
+            .iter()
+            .filter(|line| self.verify_egress_not_leaked(line).is_ok())
+            .cloned()
+            .collect()
+    }
+
+    /// Formats a [`SandboxViolation`] with nested `evalSandbox` child-fuel attribution when
+    /// `CpuFuelExhausted` occurs after child sandboxes consumed part of the shared budget (`#254`).
+    pub fn format_violation(&self, violation: &SandboxViolation) -> String {
+        if let SandboxViolation::CpuFuelExhausted { limit, .. } = violation
+            && self.child_fuel_consumed > 0
+        {
+            return format!(
+                "Resource Cage Exhausted: exceeded deterministic CPU instruction fuel limit ({limit} ops; evalSandbox children used {})",
+                self.child_fuel_consumed
+            );
+        }
+        violation.to_string()
     }
 
     /// Amortized wall-clock deadline and cross-thread interrupt check for Tier-0 loops.
@@ -446,6 +479,7 @@ impl SliceIsolate {
         self.compartment.pkey_domain.rebind_slot(slot_id);
         self.compartment.fuel_limit = fuel_limit;
         self.compartment.fuel_consumed = 0;
+        self.child_fuel_consumed = 0;
         self.compartment.memory_limit_bytes = memory_limit_bytes;
         self.compartment.memory_used_bytes = 0;
         self.cas_modules_resolved = 0;

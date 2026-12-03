@@ -65,6 +65,8 @@ pub struct SandboxEvalOutcome {
     #[serde(default)]
     pub denied_capabilities: Vec<String>,
     pub fuel_used: u64,
+    #[serde(default)]
+    pub child_fuel_used: u64,
     pub memory_used_bytes: usize,
     pub peak_memory_bytes: usize,
     pub spawn_time_ns: u64,
@@ -367,6 +369,7 @@ impl SliceIsolate {
             None
         };
 
+        child_iso.isolate_globals_per_eval = true;
         if opts.artifacts {
             child_iso.set_artifact_limits("/artifacts", crate::isolate::DrainLimits::default());
         }
@@ -413,7 +416,9 @@ impl SliceIsolate {
                     &mut self.denied_capabilities,
                     &metrics.denied_capabilities,
                 );
-                let _ = self.compartment.consume_fuel(metrics.fuel_consumed.max(1));
+                let child_charged = metrics.fuel_consumed.max(1);
+                let _ = self.compartment.consume_fuel(child_charged);
+                self.child_fuel_consumed = self.child_fuel_consumed.saturating_add(child_charged);
                 let post_child_kv_bytes = edge_kv_tenant_tree_bytes(&child_tenant);
                 let post_shared_vfs_bytes = if !has_isolated_sub_tenant {
                     current_vfs_state_bytes()
@@ -464,6 +469,7 @@ impl SliceIsolate {
                     violation: None,
                     denied_capabilities: metrics.denied_capabilities,
                     fuel_used: metrics.fuel_consumed,
+                    child_fuel_used: metrics.child_fuel_consumed,
                     memory_used_bytes: metrics.memory_used_bytes,
                     peak_memory_bytes: metrics.memory_used_bytes,
                     spawn_time_ns,
@@ -478,9 +484,9 @@ impl SliceIsolate {
                 }
             }
             Err(violation) => {
-                let _ = self
-                    .compartment
-                    .consume_fuel(child_iso.compartment.fuel_consumed.max(1));
+                let child_charged = child_iso.compartment.fuel_consumed.max(1);
+                let _ = self.compartment.consume_fuel(child_charged);
+                self.child_fuel_consumed = self.child_fuel_consumed.saturating_add(child_charged);
                 let raw_stdout = std::mem::take(&mut child_iso.stdout);
                 let raw_stdout_len = raw_stdout.len();
                 let safe_stdout: Vec<String> = if child_iso.egress_audit_secrets.is_empty() {
@@ -515,9 +521,10 @@ impl SliceIsolate {
                     return_value: "undefined".to_string(),
                     return_json: None,
                     error: None,
-                    violation: Some(violation.to_string()),
+                    violation: Some(child_iso.format_violation(&violation)),
                     denied_capabilities: std::mem::take(&mut child_iso.denied_capabilities),
                     fuel_used: child_iso.compartment.fuel_consumed,
+                    child_fuel_used: child_iso.child_fuel_consumed,
                     memory_used_bytes: pre_drain_child_mem,
                     peak_memory_bytes: pre_drain_child_mem,
                     spawn_time_ns,

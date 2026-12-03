@@ -446,6 +446,7 @@ impl SliceIsolate {
             exit_code: self.last_exit_code,
             process_exited: self.last_process_exited,
             denied_capabilities: self.denied_capabilities.clone(),
+            child_fuel_consumed: self.child_fuel_consumed,
         })
     }
 

@@ -361,6 +361,7 @@ fn build_mcp_sandbox_docs(isolate: &SliceIsolate) -> String {
          - Return a value: the last expression (including `try/catch`, `if/else`, loops, and top-level `await`) is returned in `value`.\n\
          - Write downloadable files: call `slice_eval_ts` with `\"artifacts\": true` and write files under `/artifacts/...` with `node:fs` (`fs.writeFileSync(\"/artifacts/report.json\", ...)`).\n\
          - Offline testing: `Slice.mockFetch(url, {{ status, body, headers }})`, `Slice.mockWebSocket(...)`, and `Slice.mockSocket(...)` work without network grants.\n\
+         - Nested sandboxes: a `Slice.evalSandbox(code)` child without an explicit `fuel` option shares the parent run's fuel budget (minus a small parent reserve), so pass `fuel` when the parent still has work to do after the child.\n\
          - Checkpoints: call `slice_checkpoint` with `action: \"checkpoint\"` before speculative mutations, and `action: \"restore\"` with `snapshot_id` to roll back `node:fs` VFS and `Slice.kv`.\n",
         build_mcp_instructions(isolate)
     )
@@ -559,9 +560,11 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
                     // the host MCP isolate's configured ceilings (never raise fuel_limit,
                     // memory_limit_bytes, or reset session checkpoints_taken).
                     isolate.compartment.fuel_consumed = 0;
+                    isolate.child_fuel_consumed = 0;
                     isolate.sync_live_kv_memory();
                     let outcome = isolate.eval_sandbox(code, opts);
                     isolate.compartment.fuel_consumed = 0;
+                    isolate.child_fuel_consumed = 0;
                     isolate.sync_live_kv_memory();
                     let mut payload = serde_json::to_value(&outcome)
                         .unwrap_or_else(|_| serde_json::json!({ "ok": outcome.ok }));

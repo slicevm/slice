@@ -245,13 +245,14 @@ slice verify-security
 ```
 Output:
 ```text
-[Slice Security Verifier] Executing 5 multi-tenant attack vectors...
+[Slice Security Verifier] Executing 6 multi-tenant attack vectors...
   [PASS] Vector 1: SES Intrinsic Lockdown blocked Object.prototype pollution
   [PASS] Vector 2: OCap VFS Token blocked unauthorized /etc/shadow read
   [PASS] Vector 3: OCap Network Token blocked unauthorized evil.com exfiltration
   [PASS] Vector 4: OCap Env Token blocked unauthorized AWS_SECRET_ACCESS_KEY read
   [PASS] Vector 5: Deterministic Fuel Cage preempted while(true) DoS loop
-Result: 5/5 Attack Vectors Deterministically Contained.
+  [PASS] Vector 6: Frozen Slice/KV & immutable __slice_* host bridges verified
+Result: 6/6 Attack Vectors Deterministically Contained.
 ```
 
 ---

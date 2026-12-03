@@ -108,7 +108,11 @@ pub(crate) fn cmd_repl() -> Result<()> {
                 }
             }
             Err(violation) => {
-                println!("[TRAP] {}", violation);
+                let safe_all = isolate.safe_stdout();
+                for line_out in safe_all.iter().skip(prev_stdout_len) {
+                    println!("{}", line_out);
+                }
+                println!("[TRAP] {}", isolate.format_violation(&violation));
             }
         }
     }
