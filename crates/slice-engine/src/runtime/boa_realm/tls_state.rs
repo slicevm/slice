@@ -271,6 +271,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static BOA_UNCAUGHT_ERROR: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    pub(crate) static BOA_ARTIFACT_LIMITS: std::cell::RefCell<Option<(String, crate::isolate::DrainLimits)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[inline]

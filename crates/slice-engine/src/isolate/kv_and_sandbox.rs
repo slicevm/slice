@@ -367,9 +367,13 @@ impl SliceIsolate {
             None
         };
 
+        if opts.artifacts {
+            child_iso.set_artifact_limits("/artifacts", crate::isolate::DrainLimits::default());
+        }
         let exec_start = Instant::now();
         let exec_res = child_iso.execute_bytecode(&bc, None);
         let exec_time_ns = (exec_start.elapsed().as_nanos() as u64).max(1);
+        let pre_drain_child_mem = child_iso.compartment.memory_used_bytes;
 
         let drained_artifacts = if opts.artifacts {
             Some(child_iso.drain_vfs("/artifacts", &crate::isolate::DrainLimits::default()))
@@ -514,8 +518,8 @@ impl SliceIsolate {
                     violation: Some(violation.to_string()),
                     denied_capabilities: std::mem::take(&mut child_iso.denied_capabilities),
                     fuel_used: child_iso.compartment.fuel_consumed,
-                    memory_used_bytes: child_iso.compartment.memory_used_bytes,
-                    peak_memory_bytes: child_iso.compartment.memory_used_bytes,
+                    memory_used_bytes: pre_drain_child_mem,
+                    peak_memory_bytes: pre_drain_child_mem,
                     spawn_time_ns,
                     compile_time_ns,
                     exec_time_ns,

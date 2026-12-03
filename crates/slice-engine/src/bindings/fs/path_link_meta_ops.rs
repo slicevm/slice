@@ -6,17 +6,14 @@ use crate::bindings::fs::classify_and_cow::{
     resolve_effective_vfs_path, resolve_or_js_err, resolve_symlink_target_against_link,
 };
 use crate::bindings::fs::state::{InodeId, PathEntry, VfsEntryKind};
-use crate::bindings::helpers::{
-    last_ocap_violation_message, ocap_denied_js_error, try_adjust_isolate_memory_ctx,
-    try_consume_isolate_memory_ctx,
-};
+use crate::bindings::helpers::{last_ocap_violation_message, ocap_denied_js_error};
 use crate::boa_realm::{
     BOA_VFS_STATE, check_boa_fs_read_ocap, check_boa_fs_write_ocap, has_boa_fs_read_ocap,
 };
 use std::sync::Arc;
 
 pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Context) {
-    use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
+    use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
     crate::bindings::helpers::register_immutable_host_fn(
         ctx,
@@ -173,8 +170,12 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
                 return Ok(BoaVal::from(-17));
             }
             let stored_target = target.trim().to_string();
-            if let Err(msg) = try_consume_isolate_memory_ctx(stored_target.len(), context) {
-                return Err(JsNativeError::range().with_message(msg).into());
+            if let Err(msg) =
+                crate::bindings::helpers::try_charge_vfs_memory(stored_target.len() as isize)
+            {
+                return Err(crate::bindings::helpers::vfs_errno_js_error(
+                    "ENOSPC", -28, "symlink", &norm_link, &msg, context,
+                ));
             }
             BOA_VFS_STATE.with(|v| {
                 let mut vfs = v.borrow_mut();
@@ -367,9 +368,9 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
             };
             if let Some((id, prev_acc)) = existing_opt {
                 let delta = new_len as isize - prev_acc as isize;
-                if let Err(msg) = try_adjust_isolate_memory_ctx(delta, context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm, new_len, false, delta, "truncate", context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
                     let mut arc_buf = match vfs.get_inode(id).map(|i| &i.kind) {
@@ -386,9 +387,14 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
                 let Ok(mut data) = std::fs::read(&norm) else {
                     return Ok(BoaVal::from(-2));
                 };
-                if let Err(msg) = try_consume_isolate_memory_ctx(new_len, context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm,
+                    new_len,
+                    true,
+                    new_len as isize,
+                    "truncate",
+                    context,
+                )?;
                 data.resize(new_len, 0u8);
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
@@ -500,8 +506,12 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
                     if !check_boa_fs_read_ocap(&resolved_target) {
                         return Ok(BoaVal::undefined());
                     }
-                    if let Err(msg) = try_consume_isolate_memory_ctx(target_str.len(), context) {
-                        return Err(JsNativeError::range().with_message(msg).into());
+                    if let Err(msg) =
+                        crate::bindings::helpers::try_charge_vfs_memory(target_str.len() as isize)
+                    {
+                        return Err(crate::bindings::helpers::vfs_errno_js_error(
+                            "ENOSPC", -28, "utime", &norm, &msg, context,
+                        ));
                     }
                     BOA_VFS_STATE.with(|v| {
                         let mut vfs = v.borrow_mut();
@@ -522,8 +532,12 @@ pub(super) fn register_fs_path_link_meta_host_functions(ctx: &mut boa_engine::Co
                     let Ok(bytes) = std::fs::read(&norm) else {
                         return Ok(BoaVal::from(-2));
                     };
-                    if let Err(msg) = try_consume_isolate_memory_ctx(bytes.len(), context) {
-                        return Err(JsNativeError::range().with_message(msg).into());
+                    if let Err(msg) =
+                        crate::bindings::helpers::try_charge_vfs_memory(bytes.len() as isize)
+                    {
+                        return Err(crate::bindings::helpers::vfs_errno_js_error(
+                            "ENOSPC", -28, "utime", &norm, &msg, context,
+                        ));
                     }
                     BOA_VFS_STATE.with(|v| {
                         let mut vfs = v.borrow_mut();

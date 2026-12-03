@@ -7,7 +7,7 @@ use crate::bindings::fs::classify_and_cow::{
 use crate::bindings::fs::state::{InodeId, OpenFd, PathEntry, VfsEntryKind};
 use crate::bindings::helpers::{
     last_ocap_violation_message, ocap_denied_js_error, release_isolate_memory,
-    try_adjust_isolate_memory_ctx, try_consume_isolate_memory_ctx,
+    try_adjust_isolate_memory_ctx,
 };
 use crate::boa_realm::{
     BOA_DET_STATE, BOA_VFS_STATE, DIRTY_VFS, check_boa_fs_read_ocap, check_boa_fs_write_ocap,
@@ -162,7 +162,7 @@ pub(super) fn parse_fd_arg(arg: Option<&boa_engine::JsValue>) -> Option<i32> {
 }
 
 pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Context) {
-    use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
+    use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
     crate::bindings::helpers::register_immutable_host_fn(
         ctx,
@@ -409,9 +409,14 @@ pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Con
                             Err(_) => return Ok(BoaVal::from(-2)),
                         }
                     };
-                    if let Err(msg) = try_consume_isolate_memory_ctx(bytes.len(), context) {
-                        return Err(JsNativeError::range().with_message(msg).into());
-                    }
+                    crate::bindings::helpers::vfs_check_and_charge_write(
+                        &norm,
+                        bytes.len(),
+                        true,
+                        bytes.len() as isize,
+                        "open",
+                        context,
+                    )?;
                     let host_mt = if BOA_DET_STATE.with(|s| s.get().is_some()) {
                         Some(1_700_000_000_000.0)
                     } else {
@@ -442,6 +447,9 @@ pub(super) fn register_fs_fd_open_close_host_functions(ctx: &mut boa_engine::Con
                     if !fl.create {
                         return Ok(BoaVal::from(-2)); // ENOENT
                     }
+                    crate::bindings::helpers::vfs_check_and_charge_write(
+                        &norm, 0, true, 0, "open", context,
+                    )?;
                     let fd = BOA_VFS_STATE.with(|v| {
                         let mut vfs = v.borrow_mut();
                         vfs.ensure_parent_dirs(&norm);

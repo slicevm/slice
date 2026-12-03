@@ -7,8 +7,7 @@ use crate::bindings::fs::classify_and_cow::{
 use crate::bindings::fs::state::{PathEntry, VfsEntryKind, is_vfs_root_path};
 use crate::bindings::helpers::{
     bytes_to_js_uint8_array, extract_buffer_source_bytes, last_ocap_violation_message,
-    ocap_denied_js_error, try_adjust_isolate_memory_ctx, try_consume_isolate_memory_ctx,
-    utf8_slice_to_js_val,
+    ocap_denied_js_error, utf8_slice_to_js_val,
 };
 use crate::boa_realm::{BOA_VFS_STATE, check_boa_fs_read_ocap, check_boa_fs_write_ocap};
 use std::sync::Arc;
@@ -88,7 +87,7 @@ fn read_vfs_or_host_file_bytes(
 }
 
 pub(super) fn register_fs_path_rw_host_functions(ctx: &mut boa_engine::Context) {
-    use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
+    use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
     crate::bindings::helpers::register_immutable_host_fn(
         ctx,
@@ -240,17 +239,27 @@ pub(super) fn register_fs_path_rw_host_functions(ctx: &mut boa_engine::Context) 
             });
             if let Some((id, prev_acc)) = existing {
                 let delta = data_bytes.len() as isize - prev_acc as isize;
-                if let Err(msg) = try_adjust_isolate_memory_ctx(delta, context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm,
+                    data_bytes.len(),
+                    false,
+                    delta,
+                    "write",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     v.borrow_mut()
                         .update_inode_kind(id, VfsEntryKind::File(Arc::new(data_bytes)));
                 });
             } else {
-                if let Err(msg) = try_consume_isolate_memory_ctx(data_bytes.len(), context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm,
+                    data_bytes.len(),
+                    true,
+                    data_bytes.len() as isize,
+                    "write",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
                     vfs.ensure_parent_dirs(&norm);
@@ -314,14 +323,21 @@ pub(super) fn register_fs_path_rw_host_functions(ctx: &mut boa_engine::Context) 
             } else {
                 Vec::new()
             };
-            let existing_id = BOA_VFS_STATE.with(|v| {
+            let existing_info = BOA_VFS_STATE.with(|v| {
                 let vfs = v.borrow();
-                vfs.lookup_present(&norm).map(|(id, _)| id)
+                vfs.lookup_present(&norm)
+                    .map(|(id, ino)| (id, ino.accounted_bytes))
             });
-            if let Some(id) = existing_id {
-                if let Err(msg) = try_consume_isolate_memory_ctx(data_bytes.len(), context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+            if let Some((id, prev_acc)) = existing_info {
+                let new_file_bytes = prev_acc.saturating_add(data_bytes.len());
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm,
+                    new_file_bytes,
+                    false,
+                    data_bytes.len() as isize,
+                    "write",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
                     let mut arc_buf = match vfs.get_inode(id).map(|i| &i.kind) {
@@ -353,9 +369,14 @@ pub(super) fn register_fs_path_rw_host_functions(ctx: &mut boa_engine::Context) 
                     None => data_bytes,
                 };
                 combined.shrink_to_fit();
-                if let Err(msg) = try_consume_isolate_memory_ctx(combined.len(), context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm,
+                    combined.len(),
+                    true,
+                    combined.len() as isize,
+                    "write",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
                     vfs.ensure_parent_dirs(&norm);
@@ -467,17 +488,27 @@ pub(super) fn register_fs_path_rw_host_functions(ctx: &mut boa_engine::Context) 
             };
             if let Some((dst_id, prev_acc)) = dst_existing {
                 let delta = content_arc.len() as isize - prev_acc as isize;
-                if let Err(msg) = try_adjust_isolate_memory_ctx(delta, context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm_dest,
+                    content_arc.len(),
+                    false,
+                    delta,
+                    "copyfile",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     v.borrow_mut()
                         .update_inode_kind(dst_id, VfsEntryKind::File(content_arc));
                 });
             } else {
-                if let Err(msg) = try_consume_isolate_memory_ctx(content_arc.len(), context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm_dest,
+                    content_arc.len(),
+                    true,
+                    content_arc.len() as isize,
+                    "copyfile",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
                     vfs.ensure_parent_dirs(&norm_dest);

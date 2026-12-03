@@ -8,7 +8,7 @@ pub(crate) use crate::bindings::fs::symlink_resolver::{
     is_host_unc_blocked, normalize_host_readlink_target, resolve_effective_vfs_path,
     resolve_symlink_target_against_link,
 };
-use crate::bindings::helpers::{ascii_bytes_to_js_val, try_consume_isolate_memory};
+use crate::bindings::helpers::ascii_bytes_to_js_val;
 use crate::boa_realm::{
     BOA_DET_STATE, BOA_VFS_STATE, check_boa_fs_read_ocap, has_boa_fs_read_ocap,
     has_boa_fs_write_ocap,
@@ -275,7 +275,7 @@ pub(crate) fn materialize_host_dir_into_vfs(
                 if !has_boa_fs_read_ocap(&resolved_target) {
                     continue;
                 }
-                try_consume_isolate_memory(target_str.len())?;
+                crate::bindings::helpers::try_charge_vfs_memory(target_str.len() as isize)?;
                 let id = vfs.alloc_inode(VfsEntryKind::Symlink(target_str), None, 1, 0);
                 vfs.paths.insert(child_norm, PathEntry::Present(id));
             }
@@ -290,7 +290,7 @@ pub(crate) fn materialize_host_dir_into_vfs(
             && !already_present
             && let Ok(bytes) = std::fs::read(entry.path())
         {
-            try_consume_isolate_memory(bytes.len())?;
+            crate::bindings::helpers::try_charge_vfs_memory(bytes.len() as isize)?;
             let id = vfs.alloc_inode(VfsEntryKind::File(Arc::new(bytes)), None, 1, 0);
             vfs.paths.insert(child_norm, PathEntry::Present(id));
         }

@@ -600,6 +600,207 @@ pub(crate) fn try_consume_isolate_memory_ctx(
     res
 }
 
+/// Records a non-fatal VFS quota/artifact denial in `BOA_DENIED_CAPABILITIES` (bounded to 64).
+#[cold]
+fn record_vfs_quota_denial(summary: String) {
+    crate::boa_realm::mark_exec_dirty(crate::boa_realm::EXEC_DIRTY_CHILD_PROC);
+    crate::boa_realm::BOA_DENIED_CAPABILITIES.with(|list| {
+        let mut v = list.borrow_mut();
+        if v.len() < 64 && !v.contains(&summary) {
+            v.push(summary);
+        }
+    });
+}
+
+/// Builds a catchable Node.js-style filesystem `Error` with `.code`, `.errno`, `.syscall`, and `.path`
+/// (used for `ENOSPC` and `ENAMETOOLONG` on VFS writes, `#256`).
+#[cold]
+#[inline(never)]
+pub(crate) fn vfs_errno_js_error(
+    code: &str,
+    errno: i32,
+    syscall: &str,
+    path: &str,
+    message: &str,
+    context: &mut boa_engine::Context,
+) -> boa_engine::JsError {
+    use boa_engine::{JsNativeError, JsValue, js_string};
+
+    let err_obj = JsNativeError::error()
+        .with_message(message.to_owned())
+        .into_opaque(context);
+    let _ = err_obj.set(
+        js_string!("code"),
+        JsValue::from(js_string!(code)),
+        false,
+        context,
+    );
+    let _ = err_obj.set(js_string!("errno"), JsValue::from(errno), false, context);
+    let _ = err_obj.set(
+        js_string!("syscall"),
+        JsValue::from(js_string!(syscall)),
+        false,
+        context,
+    );
+    if !path.is_empty() {
+        let _ = err_obj.set(
+            js_string!("path"),
+            JsValue::from(js_string!(path)),
+            false,
+            context,
+        );
+    }
+    boa_engine::JsError::from_opaque(err_obj.into())
+}
+
+/// Non-trapping VFS memory-budget adjustment (`#256`): returns `Err(msg)` and records a denial in
+/// `BOA_DENIED_CAPABILITIES` without setting `BOA_VIOLATION` or tripping Boa OOM limits, leaving
+/// `BOA_KV_MEM_BUDGET` unchanged on failure so guest code can catch `ENOSPC`.
+#[inline]
+pub(crate) fn try_charge_vfs_memory(delta_bytes: isize) -> Result<(), String> {
+    if delta_bytes == 0 {
+        return Ok(());
+    }
+    if delta_bytes < 0 {
+        release_isolate_memory(delta_bytes.unsigned_abs());
+        return Ok(());
+    }
+    let added = delta_bytes as usize;
+    let exceeded = BOA_KV_MEM_BUDGET.with(|m| {
+        let (used, limit) = m.get();
+        let next = used.saturating_add(added);
+        if next > limit {
+            Some((next, limit))
+        } else {
+            m.set((next, limit));
+            None
+        }
+    });
+    if let Some((requested, limit)) = exceeded {
+        let msg = format!(
+            "ENOSPC: no space left on device, memory ceiling exceeded ({requested} > {limit} bytes)"
+        );
+        record_vfs_quota_denial(format!(
+            "vfs:ENOSPC (memory ceiling {requested} > {limit} bytes)"
+        ));
+        return Err(msg);
+    }
+    Ok(())
+}
+
+/// Enforces active write-time artifact `DrainLimits` (if `BOA_ARTIFACT_LIMITS` is configured and
+/// `norm_path` lies under the artifact prefix) before mutating `BOA_VFS_STATE` (`#256`).
+#[inline]
+pub(crate) fn check_vfs_artifact_write_caps(
+    norm_path: &str,
+    new_file_bytes: usize,
+    is_new_file: bool,
+    byte_delta: isize,
+) -> Result<(), (&'static str, i32, String)> {
+    crate::boa_realm::BOA_ARTIFACT_LIMITS.with(|slot| {
+        let guard = slot.borrow();
+        let Some((prefix_slash, limits)) = guard.as_ref() else {
+            return Ok(());
+        };
+        let Some(rel) = norm_path.strip_prefix(prefix_slash.as_str()) else {
+            return Ok(());
+        };
+        if rel.len() > limits.max_path_len {
+            let msg = format!(
+                "ENAMETOOLONG: artifact path '{}' exceeds max_path_len ({} > {} bytes)",
+                rel,
+                rel.len(),
+                limits.max_path_len
+            );
+            record_vfs_quota_denial(format!("artifact:ENAMETOOLONG ({rel})"));
+            return Err(("ENAMETOOLONG", -36, msg));
+        }
+        if new_file_bytes > limits.max_file_bytes {
+            let msg = format!(
+                "ENOSPC: artifact file '{}' exceeds max_file_bytes ({} > {} bytes)",
+                rel, new_file_bytes, limits.max_file_bytes
+            );
+            record_vfs_quota_denial(format!(
+                "artifact:ENOSPC (file {new_file_bytes} > {} bytes)",
+                limits.max_file_bytes
+            ));
+            return Err(("ENOSPC", -28, msg));
+        }
+        if is_new_file || byte_delta > 0 {
+            let (cur_files, cur_total_bytes) = crate::boa_realm::BOA_VFS_STATE.with(|v| {
+                let vfs = v.borrow();
+                let mut files = 0usize;
+                let mut total = 0usize;
+                for (path, entry) in &vfs.paths {
+                    if !path.starts_with(prefix_slash.as_str()) {
+                        continue;
+                    }
+                    if let crate::bindings::fs::state::PathEntry::Present(id) = entry
+                        && let Some(inode) = vfs.get_inode(*id)
+                        && let crate::bindings::fs::state::VfsEntryKind::File(bytes) = &inode.kind
+                    {
+                        files += 1;
+                        total = total.saturating_add(bytes.len());
+                    }
+                }
+                (files, total)
+            });
+            if is_new_file && cur_files >= limits.max_files {
+                let msg = format!(
+                    "ENOSPC: artifacts count exceeds max_files ({} >= {})",
+                    cur_files, limits.max_files
+                );
+                record_vfs_quota_denial(format!(
+                    "artifact:ENOSPC (count {cur_files} >= {})",
+                    limits.max_files
+                ));
+                return Err(("ENOSPC", -28, msg));
+            }
+            if byte_delta > 0 {
+                let next_total = cur_total_bytes.saturating_add(byte_delta as usize);
+                if next_total > limits.max_total_bytes {
+                    let msg = format!(
+                        "ENOSPC: artifacts total exceeds max_total_bytes ({} > {} bytes)",
+                        next_total, limits.max_total_bytes
+                    );
+                    record_vfs_quota_denial(format!(
+                        "artifact:ENOSPC (total {next_total} > {} bytes)",
+                        limits.max_total_bytes
+                    ));
+                    return Err(("ENOSPC", -28, msg));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Atomically verifies active artifact caps and charges VFS memory for a file write/resize,
+/// throwing a catchable `ENOSPC` / `ENAMETOOLONG` JS `Error` without mutating state on failure.
+#[inline]
+pub(crate) fn vfs_check_and_charge_write(
+    norm_path: &str,
+    new_file_bytes: usize,
+    is_new_file: bool,
+    byte_delta: isize,
+    syscall: &str,
+    context: &mut boa_engine::Context,
+) -> boa_engine::JsResult<()> {
+    if let Err((code, errno, msg)) =
+        check_vfs_artifact_write_caps(norm_path, new_file_bytes, is_new_file, byte_delta)
+    {
+        return Err(vfs_errno_js_error(
+            code, errno, syscall, norm_path, &msg, context,
+        ));
+    }
+    if let Err(msg) = try_charge_vfs_memory(byte_delta) {
+        return Err(vfs_errno_js_error(
+            "ENOSPC", -28, syscall, norm_path, &msg, context,
+        ));
+    }
+    Ok(())
+}
+
 #[inline]
 pub(crate) fn active_tenant_id_or_default() -> String {
     BOA_ACTIVE_TENANT.with(|t| {

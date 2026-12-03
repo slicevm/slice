@@ -95,7 +95,11 @@ fn execute_configured_cli_isolate<'a>(
     if exec_cfg.trace_output_path.is_some() {
         isolate.enable_tracing(true);
     }
+    if exec_cfg.artifacts_dir.is_some() {
+        isolate.set_artifact_limits("/artifacts", slice_engine::DrainLimits::default());
+    }
     let exec_res = isolate.execute_bytecode(bytecode, archive_opt);
+    let pre_drain_mem = isolate.compartment.memory_used_bytes;
     let (written_artifacts, skipped_artifacts) =
         if let Some(ref artifacts_dir) = exec_cfg.artifacts_dir {
             let report = isolate.drain_vfs("/artifacts", &slice_engine::DrainLimits::default());
@@ -130,7 +134,7 @@ fn execute_configured_cli_isolate<'a>(
                     "artifacts": written_artifacts,
                     "skippedArtifacts": skipped_artifacts,
                     "fuelUsed": isolate.compartment.fuel_consumed,
-                    "memoryUsedBytes": isolate.compartment.memory_used_bytes,
+                    "memoryUsedBytes": pre_drain_mem,
                 });
                 println!("{}", payload);
             }

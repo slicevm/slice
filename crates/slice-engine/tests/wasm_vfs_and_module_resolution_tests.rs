@@ -940,8 +940,8 @@ console.log(JSON.stringify({ memResults, smallOk, errBoom, errJson }));
         parsed["memResults"]["65536"]["violation"]
             .as_str()
             .unwrap_or("")
-            .contains("61440 bytes"),
-        "expected 65536 (61440 net) ceiling violation, got: {}",
+            .contains("65536 bytes"),
+        "expected 65536 ceiling violation, got: {}",
         parsed["memResults"]["65536"]
     );
     assert_eq!(parsed["memResults"]["1048576"]["ok"], false);
@@ -949,8 +949,8 @@ console.log(JSON.stringify({ memResults, smallOk, errBoom, errJson }));
         parsed["memResults"]["1048576"]["violation"]
             .as_str()
             .unwrap_or("")
-            .contains("1044480 bytes"),
-        "expected 1048576 (1044480 net) ceiling violation, got: {}",
+            .contains("1048576 bytes"),
+        "expected 1048576 ceiling violation, got: {}",
         parsed["memResults"]["1048576"]
     );
     assert_eq!(
