@@ -5,7 +5,6 @@ use crate::bindings::fs::classify_and_cow::default_mtime_ms_for_path;
 use crate::bindings::fs::state::VfsEntryKind;
 use crate::bindings::helpers::{
     bytes_to_js_uint8_array, copy_into_js_buffer_view, extract_buffer_source_bytes,
-    trip_isolate_oom_limits, try_adjust_isolate_memory_ctx, try_consume_isolate_memory,
     utf8_slice_to_js_val, with_buffer_source_bytes,
 };
 use crate::boa_realm::{BOA_VFS_STATE, DIRTY_VFS, mark_subsystem_dirty};
@@ -36,9 +35,10 @@ fn write_bytes_to_open_fd(
             open_fd.position as usize,
             cur_len,
             ino.accounted_bytes,
+            open_fd.opened_path.clone(),
         ))
     });
-    let Some((inode_id, is_append, cur_pos, cur_len, prev_acc)) = meta_opt else {
+    let Some((inode_id, is_append, cur_pos, cur_len, prev_acc, opened_path)) = meta_opt else {
         return Ok(Err(-9)); // EBADF
     };
 
@@ -50,8 +50,13 @@ fn write_bytes_to_open_fd(
     };
     let new_len = cur_len.max(write_pos.saturating_add(src_bytes.len()));
     let delta = new_len as isize - prev_acc as isize;
+    if let Err((_, _, msg)) =
+        crate::bindings::helpers::check_vfs_artifact_write_caps(&opened_path, new_len, false, delta)
+    {
+        return Err(msg);
+    }
     if delta > 0 {
-        try_consume_isolate_memory(delta as usize)?;
+        crate::bindings::helpers::try_charge_vfs_memory(delta)?;
     }
 
     BOA_VFS_STATE.with(|v| {
@@ -80,7 +85,7 @@ fn write_bytes_to_open_fd(
 
 pub(super) fn register_fs_fd_io_and_stat_host_functions(ctx: &mut boa_engine::Context) {
     use boa_engine::object::builtins::JsArray;
-    use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
+    use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
     crate::bindings::helpers::register_immutable_host_fn(
         ctx,
@@ -180,8 +185,14 @@ pub(super) fn register_fs_fd_io_and_stat_host_functions(ctx: &mut boa_engine::Co
                 Ok(Ok(n)) => Ok(BoaVal::from(n as f64)),
                 Ok(Err(errno)) => Ok(BoaVal::from(errno)),
                 Err(msg) => {
-                    trip_isolate_oom_limits(context);
-                    Err(JsNativeError::range().with_message(msg).into())
+                    let (code, errno) = if msg.starts_with("ENAMETOOLONG:") {
+                        ("ENAMETOOLONG", -36)
+                    } else {
+                        ("ENOSPC", -28)
+                    };
+                    Err(crate::bindings::helpers::vfs_errno_js_error(
+                        code, errno, "write", "", &msg, context,
+                    ))
                 }
             }
         }),
@@ -244,16 +255,25 @@ pub(super) fn register_fs_fd_io_and_stat_host_functions(ctx: &mut boa_engine::Co
                 if !matches!(ino.kind, VfsEntryKind::File(_)) {
                     return None;
                 }
-                Some((open_fd.inode, ino.accounted_bytes))
+                Some((
+                    open_fd.inode,
+                    ino.accounted_bytes,
+                    open_fd.opened_path.clone(),
+                ))
             });
-            let Some((inode_id, prev_acc)) = meta_opt else {
+            let Some((inode_id, prev_acc, opened_path)) = meta_opt else {
                 return Ok(BoaVal::from(-9));
             };
             mark_subsystem_dirty(DIRTY_VFS);
             let delta = new_len as isize - prev_acc as isize;
-            if let Err(msg) = try_adjust_isolate_memory_ctx(delta, context) {
-                return Err(JsNativeError::range().with_message(msg).into());
-            }
+            crate::bindings::helpers::vfs_check_and_charge_write(
+                &opened_path,
+                new_len,
+                false,
+                delta,
+                "ftruncate",
+                context,
+            )?;
             BOA_VFS_STATE.with(|v| {
                 let mut vfs = v.borrow_mut();
                 let mut arc_buf = match vfs.get_inode(inode_id).map(|i| &i.kind) {
@@ -365,8 +385,14 @@ pub(super) fn register_fs_fd_io_and_stat_host_functions(ctx: &mut boa_engine::Co
                 Ok(Ok(_)) => Ok(BoaVal::from(0)),
                 Ok(Err(errno)) => Ok(BoaVal::from(errno)),
                 Err(msg) => {
-                    trip_isolate_oom_limits(context);
-                    Err(JsNativeError::range().with_message(msg).into())
+                    let (code, errno) = if msg.starts_with("ENAMETOOLONG:") {
+                        ("ENAMETOOLONG", -36)
+                    } else {
+                        ("ENOSPC", -28)
+                    };
+                    Err(crate::bindings::helpers::vfs_errno_js_error(
+                        code, errno, "write", "", &msg, context,
+                    ))
                 }
             }
         }),

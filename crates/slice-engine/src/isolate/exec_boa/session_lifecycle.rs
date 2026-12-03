@@ -97,6 +97,7 @@ fn scrub_after_prewarm(realm: &mut WarmBoaRealm, prewarm_flags: (bool, bool, boo
     BOA_LAST_EXIT_CODE.with(|e| e.set(None));
     BOA_UNHANDLED_REJECTIONS.with(|u| u.borrow_mut().clear());
     BOA_UNCAUGHT_ERROR.with(|e| *e.borrow_mut() = None);
+    crate::boa_realm::BOA_ARTIFACT_LIMITS.with(|a| *a.borrow_mut() = None);
     BOA_LAST_OCAP_VIOLATION.with(|v| *v.borrow_mut() = None);
     BOA_DENIED_CAPABILITIES.with(|d| d.borrow_mut().clear());
     BOA_VIOLATION.with(|v| *v.borrow_mut() = None);
@@ -374,11 +375,11 @@ impl SliceIsolate {
             .memory_used_bytes
             .saturating_sub(baseline_mem_used)
             .max(live_persisted_bytes);
-        let net_limit_mem = self
-            .compartment
-            .memory_limit_bytes
-            .saturating_sub(baseline_mem_used);
-        BOA_KV_MEM_BUDGET.with(|m| m.set((initial_net_used, net_limit_mem)));
+        let initial_total_used = baseline_mem_used.saturating_add(initial_net_used);
+        BOA_KV_MEM_BUDGET
+            .with(|m| m.set((initial_total_used, self.compartment.memory_limit_bytes)));
+        crate::boa_realm::BOA_ARTIFACT_LIMITS
+            .with(|a| *a.borrow_mut() = self.artifact_limits.clone());
         BOA_CHECKPOINT_STATS.with(|s| {
             s.set((
                 self.checkpoints_taken,

@@ -130,6 +130,7 @@ pub struct SliceIsolate {
     pub(crate) interrupt_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) extensions: Option<crate::extensions::ExtensionRegistry>,
     pub denied_capabilities: Vec<String>,
+    pub(crate) artifact_limits: Option<(String, DrainLimits)>,
 }
 
 impl SliceIsolate {
@@ -176,6 +177,7 @@ impl SliceIsolate {
             interrupt_flag: None,
             extensions: None,
             denied_capabilities: Vec::new(),
+            artifact_limits: None,
         }
     }
 
@@ -205,6 +207,29 @@ impl SliceIsolate {
     #[inline]
     pub fn set_extensions(&mut self, extensions: Option<crate::extensions::ExtensionRegistry>) {
         self.extensions = extensions;
+    }
+
+    /// Configures write-time artifact caps (`max_files`, `max_file_bytes`, `max_total_bytes`,
+    /// `max_path_len`) enforced on VFS writes under `prefix` (throwing catchable `ENOSPC` /
+    /// `ENAMETOOLONG` instead of silently skipping files at drain time) (`#256`).
+    pub fn set_artifact_limits(&mut self, prefix: impl Into<String>, limits: DrainLimits) {
+        let norm = crate::boa_realm::norm_vfs_path(&prefix.into());
+        if norm.is_empty() {
+            self.artifact_limits = None;
+            return;
+        }
+        let prefix_slash = if norm.ends_with('/') {
+            norm
+        } else {
+            format!("{norm}/")
+        };
+        self.artifact_limits = Some((prefix_slash, limits));
+    }
+
+    /// Clears write-time artifact limits on this isolate.
+    #[inline]
+    pub fn clear_artifact_limits(&mut self) {
+        self.artifact_limits = None;
     }
 
     /// Amortized wall-clock deadline and cross-thread interrupt check for Tier-0 loops.

@@ -3,15 +3,16 @@
 use super::{
     ActiveBoaHttpReq, BOA_ACTIVE_CAPS, BOA_ACTIVE_DEADLINE, BOA_ACTIVE_EXTENSIONS,
     BOA_ACTIVE_INTERRUPT, BOA_ACTIVE_TENANT, BOA_ALLOW_PRIVATE_NETS, BOA_ALLOWED_EXTENSIONS,
-    BOA_ALS_ACTIVE, BOA_ALS_SNAP, BOA_CHECKPOINT_CAP, BOA_CHECKPOINT_STATS, BOA_CUSTOM_ARGV,
-    BOA_DENIED_CAPABILITIES, BOA_DET_STATE, BOA_DIRTY_SUBSYSTEMS, BOA_EGRESS_SECRETS, BOA_ENV_MAP,
-    BOA_EXEC_BINS, BOA_EXEC_DIRTY, BOA_FETCH_MOCKS, BOA_FUEL_BUDGET, BOA_HTTP_REQ, BOA_HTTP_RES,
-    BOA_KV_MEM_BUDGET, BOA_LAST_EXIT_CODE, BOA_LAST_OCAP_VIOLATION, BOA_NET_HOSTS,
-    BOA_PROCESS_EXIT, BOA_SES_BASELINE_SIGS, BOA_SES_INTL_SIG_PAIR, BOA_STDOUT, BOA_UNCAUGHT_ERROR,
-    BOA_UNHANDLED_REJECTIONS, BOA_VIOLATION, BOA_WAIT_UNTIL_COUNT, BOA_WS_UPGRADED, BoaFsCaps,
-    CapturedBoaHttpRes, DIRTY_ALS, DIRTY_EVENT_LOOP, DIRTY_FETCH_MOCK, DIRTY_SOCKETS, DIRTY_WASM,
-    DIRTY_WEBSOCKET, EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC, EXEC_DIRTY_EXIT,
-    EXEC_DIRTY_REJECTIONS, EXEC_DIRTY_UNCAUGHT, SES_INTRINSIC_COUNT, SesIntlSigDelta, SesProtoSig,
+    BOA_ALS_ACTIVE, BOA_ALS_SNAP, BOA_ARTIFACT_LIMITS, BOA_CHECKPOINT_CAP, BOA_CHECKPOINT_STATS,
+    BOA_CUSTOM_ARGV, BOA_DENIED_CAPABILITIES, BOA_DET_STATE, BOA_DIRTY_SUBSYSTEMS,
+    BOA_EGRESS_SECRETS, BOA_ENV_MAP, BOA_EXEC_BINS, BOA_EXEC_DIRTY, BOA_FETCH_MOCKS,
+    BOA_FUEL_BUDGET, BOA_HTTP_REQ, BOA_HTTP_RES, BOA_KV_MEM_BUDGET, BOA_LAST_EXIT_CODE,
+    BOA_LAST_OCAP_VIOLATION, BOA_NET_HOSTS, BOA_PROCESS_EXIT, BOA_SES_BASELINE_SIGS,
+    BOA_SES_INTL_SIG_PAIR, BOA_STDOUT, BOA_UNCAUGHT_ERROR, BOA_UNHANDLED_REJECTIONS, BOA_VIOLATION,
+    BOA_WAIT_UNTIL_COUNT, BOA_WS_UPGRADED, BoaFsCaps, CapturedBoaHttpRes, DIRTY_ALS,
+    DIRTY_EVENT_LOOP, DIRTY_FETCH_MOCK, DIRTY_SOCKETS, DIRTY_WASM, DIRTY_WEBSOCKET,
+    EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC, EXEC_DIRTY_EXIT, EXEC_DIRTY_REJECTIONS,
+    EXEC_DIRTY_UNCAUGHT, SES_INTRINSIC_COUNT, SesIntlSigDelta, SesProtoSig,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use slice_sandbox::SandboxViolation;
@@ -62,6 +63,7 @@ pub(crate) struct SavedIsolateContextGuard {
     pub(crate) saved_wasm_state: Option<crate::wasm::WasmThreadState>,
     pub(crate) saved_ses_baseline_sigs: Option<[SesProtoSig; SES_INTRINSIC_COUNT]>,
     pub(crate) saved_ses_intl_pair: Option<SesIntlSigDelta>,
+    pub(crate) saved_artifact_limits: Option<(String, crate::isolate::DrainLimits)>,
 }
 
 impl SavedIsolateContextGuard {
@@ -154,6 +156,7 @@ impl SavedIsolateContextGuard {
         let saved_wasm_state = crate::wasm::take_thread_wasm_state_if_nonempty();
         let saved_ses_baseline_sigs = BOA_SES_BASELINE_SIGS.with(|s| s.replace(None));
         let saved_ses_intl_pair = BOA_SES_INTL_SIG_PAIR.with(|p| p.replace(None));
+        let saved_artifact_limits = BOA_ARTIFACT_LIMITS.with(|a| a.borrow_mut().take());
 
         Self {
             saved_stdout,
@@ -196,6 +199,7 @@ impl SavedIsolateContextGuard {
             saved_wasm_state,
             saved_ses_baseline_sigs,
             saved_ses_intl_pair,
+            saved_artifact_limits,
         }
     }
 }
@@ -286,5 +290,6 @@ impl Drop for SavedIsolateContextGuard {
         BOA_WAIT_UNTIL_COUNT.with(|c| c.set(self.saved_wait_until_count));
         BOA_SES_BASELINE_SIGS.with(|s| s.set(self.saved_ses_baseline_sigs));
         BOA_SES_INTL_SIG_PAIR.with(|p| p.set(self.saved_ses_intl_pair));
+        BOA_ARTIFACT_LIMITS.with(|a| *a.borrow_mut() = self.saved_artifact_limits.take());
     }
 }

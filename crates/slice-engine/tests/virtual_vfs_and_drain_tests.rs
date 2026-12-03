@@ -262,3 +262,194 @@ fn test_v0150_eval_sandbox_artifacts_drain_on_success_and_violation() {
             .any(|c| c == "artifact:bad.txt")
     );
 }
+
+#[test]
+fn test_v0154_wave1_vfs_enospc_artifact_write_caps_and_peak_memory() {
+    // 1. #256: VFS writes past the memory cage throw catchable ENOSPC (errno -28) and script recovers
+    let bc_enospc = compile_source_to_bytecode(
+        r#"
+        const fs = require("node:fs");
+        const buf = new Uint8Array(1024 * 1024).fill(7);
+        let written = 0;
+        let caughtCode = null;
+        let caughtErrno = null;
+        let caughtMsg = "";
+        for (let i = 0; i < 8; i++) {
+            try {
+                fs.writeFileSync(`/artifacts/c${i}.bin`, buf);
+                written++;
+            } catch (e) {
+                caughtCode = e.code;
+                caughtErrno = e.errno;
+                caughtMsg = String(e.message || "");
+                break;
+            }
+        }
+        let promiseCode = null;
+        try {
+            await fs.promises.writeFile("/artifacts/p.bin", buf);
+        } catch (e) {
+            promiseCode = e.code;
+        }
+        JSON.stringify({ written, caughtCode, caughtErrno, hasExactLimit: caughtMsg.includes("4194304"), promiseCode });
+        "#,
+    );
+    let mut iso_enospc = SliceIsolate::spawn(
+        "v0154-w1-enospc",
+        101,
+        CapabilityToken::pure_compute().with_virtual_mount("/artifacts"),
+        20_000_000,
+        4 * 1024 * 1024,
+    );
+    let m_enospc = iso_enospc.execute_bytecode(&bc_enospc, None).unwrap();
+    let v_enospc: serde_json::Value = serde_json::from_str(&m_enospc.return_value).unwrap();
+    assert_eq!(v_enospc["written"], 3);
+    assert_eq!(v_enospc["caughtCode"], "ENOSPC");
+    assert_eq!(v_enospc["caughtErrno"], -28);
+    assert_eq!(v_enospc["hasExactLimit"], true);
+    assert_eq!(v_enospc["promiseCode"], "ENOSPC");
+    assert!(
+        m_enospc
+            .denied_capabilities
+            .iter()
+            .any(|d| d.starts_with("vfs:ENOSPC")),
+        "expected vfs:ENOSPC in denied_capabilities, got {:?}",
+        m_enospc.denied_capabilities
+    );
+    let drained = iso_enospc.drain_vfs("/artifacts", &DrainLimits::default());
+    assert_eq!(drained.files.len(), 3);
+
+    // 2. #256: Write-time artifact caps enforce max_file_bytes, max_path_len, max_files, max_total_bytes
+    let bc_caps = compile_source_to_bytecode(
+        r#"
+        const fs = require("node:fs");
+        function tryWrite(p, len) {
+            try {
+                fs.writeFileSync(p, new Uint8Array(len).fill(65));
+                return "ok";
+            } catch (e) {
+                return e.code + ":" + e.message;
+            }
+        }
+        const rTooLarge = tryWrite("/artifacts/big.bin", 20);
+        const rPathLong = tryWrite("/artifacts/way_too_long_name.bin", 4);
+        const rOk1 = tryWrite("/artifacts/a.bin", 12);
+        const rOverTotal = tryWrite("/artifacts/b.bin", 14);
+        const rOk2 = tryWrite("/artifacts/b.bin", 12);
+        const rTooMany = tryWrite("/artifacts/c.bin", 1);
+        JSON.stringify({ rTooLarge, rPathLong, rOk1, rOverTotal, rOk2, rTooMany });
+        "#,
+    );
+    let mut iso_caps = SliceIsolate::spawn(
+        "v0154-w1-art-caps",
+        102,
+        CapabilityToken::pure_compute().with_virtual_mount("/artifacts"),
+        10_000_000,
+        16 * 1024 * 1024,
+    );
+    iso_caps.set_artifact_limits(
+        "/artifacts",
+        DrainLimits {
+            max_files: 2,
+            max_file_bytes: 16,
+            max_total_bytes: 24,
+            max_path_len: 10,
+        },
+    );
+    let m_caps = iso_caps.execute_bytecode(&bc_caps, None).unwrap();
+    let v_caps: serde_json::Value = serde_json::from_str(&m_caps.return_value).unwrap();
+    assert!(v_caps["rTooLarge"].as_str().unwrap().starts_with("ENOSPC:"));
+    assert!(
+        v_caps["rTooLarge"]
+            .as_str()
+            .unwrap()
+            .contains("max_file_bytes")
+    );
+    assert!(
+        v_caps["rPathLong"]
+            .as_str()
+            .unwrap()
+            .starts_with("ENAMETOOLONG:")
+    );
+    assert_eq!(v_caps["rOk1"], "ok");
+    assert!(
+        v_caps["rOverTotal"]
+            .as_str()
+            .unwrap()
+            .starts_with("ENOSPC:")
+    );
+    assert!(
+        v_caps["rOverTotal"]
+            .as_str()
+            .unwrap()
+            .contains("max_total_bytes")
+    );
+    assert_eq!(v_caps["rOk2"], "ok");
+    assert!(v_caps["rTooMany"].as_str().unwrap().starts_with("ENOSPC:"));
+    assert!(v_caps["rTooMany"].as_str().unwrap().contains("max_files"));
+    let drained_caps = iso_caps.drain_vfs("/artifacts", &DrainLimits::default());
+    assert_eq!(drained_caps.files.len(), 2);
+
+    // 3. #257: MemoryCeilingExceeded reports exact configured limit (no -4096 drift) and preserves peak memory
+    let kv_limit = 64 * 1024;
+    let bc_kv_oom = compile_source_to_bytecode(
+        r#"
+        Slice.kv.set("huge", "A".repeat(70 * 1024), 0);
+        "#,
+    );
+    let mut iso_kv = SliceIsolate::spawn(
+        "v0154-w1-kv-oom",
+        103,
+        CapabilityToken::pure_compute(),
+        5_000_000,
+        kv_limit,
+    );
+    let kv_err = iso_kv.execute_bytecode(&bc_kv_oom, None).unwrap_err();
+    match kv_err {
+        SandboxViolation::MemoryCeilingExceeded {
+            requested, limit, ..
+        } => {
+            assert_eq!(limit, kv_limit, "KV OOM must report exact configured limit");
+            assert!(
+                iso_kv.compartment.memory_used_bytes >= requested,
+                "memory_used_bytes ({}) must reflect peak requested ({requested})",
+                iso_kv.compartment.memory_used_bytes
+            );
+        }
+        other => panic!("expected MemoryCeilingExceeded, got {other:?}"),
+    }
+
+    // 4. #257: eval_sandbox with artifacts: true preserves pre-drain peak memory after heap OOM
+    let mut parent = SliceIsolate::spawn(
+        "v0154-w1-parent",
+        104,
+        CapabilityToken::pure_compute(),
+        20_000_000,
+        8 * 1024 * 1024,
+    );
+    let out = parent.eval_sandbox(
+        r#"
+        const fs = require("node:fs");
+        fs.writeFileSync("/artifacts/a.bin", new Uint8Array(512 * 1024).fill(1));
+        const arr = [];
+        while (true) arr.push(new Array(50000).fill(1));
+        "#,
+        SandboxEvalOptions {
+            memory_bytes: Some(4 * 1024 * 1024),
+            artifacts: true,
+            ..Default::default()
+        },
+    );
+    assert!(!out.ok);
+    let viol = out.violation.as_deref().unwrap_or("");
+    assert!(
+        viol.contains("4194304 bytes"),
+        "expected exact 4194304 limit in violation, got: {viol}"
+    );
+    assert!(
+        out.peak_memory_bytes >= 4 * 1024 * 1024,
+        "expected peak_memory_bytes >= 4 MiB after drain_vfs, got {}",
+        out.peak_memory_bytes
+    );
+    assert_eq!(out.drained_artifacts.as_ref().unwrap().files.len(), 1);
+}

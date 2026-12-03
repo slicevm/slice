@@ -8,13 +8,12 @@ use crate::bindings::fs::classify_and_cow::{
 use crate::bindings::fs::state::{PathEntry, VfsEntryKind, dir_child_prefix, is_vfs_root_path};
 use crate::bindings::helpers::{
     last_ocap_violation_message, ocap_denied_js_error, release_isolate_memory,
-    trip_isolate_oom_limits, try_adjust_isolate_memory_ctx,
 };
 use crate::boa_realm::{BOA_VFS_STATE, check_boa_fs_read_ocap, check_boa_fs_write_ocap};
 use std::sync::Arc;
 
 pub(super) fn register_fs_path_tree_host_functions(ctx: &mut boa_engine::Context) {
-    use boa_engine::{JsNativeError, JsValue as BoaVal, NativeFunction, js_string};
+    use boa_engine::{JsValue as BoaVal, NativeFunction, js_string};
 
     crate::bindings::helpers::register_immutable_host_fn(
         ctx,
@@ -163,8 +162,10 @@ pub(super) fn register_fs_path_tree_host_functions(ctx: &mut boa_engine::Context
                             .unwrap_or(0)
                     });
                     let delta = target_str.len() as isize - existing_dst_acc as isize;
-                    if let Err(msg) = try_adjust_isolate_memory_ctx(delta, context) {
-                        return Err(JsNativeError::range().with_message(msg).into());
+                    if let Err(msg) = crate::bindings::helpers::try_charge_vfs_memory(delta) {
+                        return Err(crate::bindings::helpers::vfs_errno_js_error(
+                            "ENOSPC", -28, "rename", &norm_new, &msg, context,
+                        ));
                     }
                     BOA_VFS_STATE.with(|v| {
                         let mut vfs = v.borrow_mut();
@@ -189,9 +190,14 @@ pub(super) fn register_fs_path_tree_host_functions(ctx: &mut boa_engine::Context
                         .unwrap_or(0)
                 });
                 let delta = bytes.len() as isize - existing_dst_acc as isize;
-                if let Err(msg) = try_adjust_isolate_memory_ctx(delta, context) {
-                    return Err(JsNativeError::range().with_message(msg).into());
-                }
+                crate::bindings::helpers::vfs_check_and_charge_write(
+                    &norm_new,
+                    bytes.len(),
+                    existing_dst_acc == 0,
+                    delta,
+                    "rename",
+                    context,
+                )?;
                 BOA_VFS_STATE.with(|v| {
                     let mut vfs = v.borrow_mut();
                     if let Some(PathEntry::Present(old_dst_id)) = vfs.paths.remove(&norm_new) {
@@ -273,8 +279,9 @@ pub(super) fn register_fs_path_tree_host_functions(ctx: &mut boa_engine::Context
                 Ok(())
             });
             if let Err(msg) = mat_res {
-                trip_isolate_oom_limits(context);
-                return Err(JsNativeError::range().with_message(msg).into());
+                return Err(crate::bindings::helpers::vfs_errno_js_error(
+                    "ENOSPC", -28, "rename", &norm_new, &msg, context,
+                ));
             }
             Ok(BoaVal::from(0))
         }),

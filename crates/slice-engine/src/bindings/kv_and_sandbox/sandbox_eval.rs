@@ -75,9 +75,9 @@ pub(super) fn register_sandbox_eval_and_syntax_host_functions(ctx: &mut boa_engi
                 98,
                 parent_caps,
                 parent_rem_fuel,
-                parent_limit_mem.saturating_add(4096),
+                parent_limit_mem,
             );
-            proxy_parent.compartment.memory_used_bytes = parent_used_mem.saturating_add(4096);
+            proxy_parent.compartment.memory_used_bytes = parent_used_mem;
             proxy_parent.egress_audit_secrets = scope_guard.saved_egress_secrets.clone();
             proxy_parent.extensions = scope_guard.saved_extensions.clone();
             let parent_tenant_for_trace = scope_guard.saved_tenant.clone();

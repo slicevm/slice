@@ -319,11 +319,15 @@ impl SliceIsolate {
         let baseline_mem_used = initial_mem_used.min(4096);
         let initial_net_used = initial_mem_used.saturating_sub(baseline_mem_used);
         if let Some(mut violation) = pending_violation {
-            let final_net_used = BOA_KV_MEM_BUDGET.with(|m| m.replace((0, usize::MAX)).0);
+            let final_total_used = BOA_KV_MEM_BUDGET.with(|m| m.replace((0, usize::MAX)).0);
+            let final_net_used = final_total_used.saturating_sub(baseline_mem_used);
             let combined_peak = final_net_used.max(peak_boa_heap);
-            if combined_peak > initial_net_used {
-                self.compartment.memory_used_bytes =
-                    baseline_mem_used.saturating_add(combined_peak);
+            let mut peak_total = baseline_mem_used.saturating_add(combined_peak);
+            if let SandboxViolation::MemoryCeilingExceeded { requested, .. } = violation {
+                peak_total = peak_total.max(requested);
+            }
+            if peak_total > self.compartment.memory_used_bytes {
+                self.compartment.memory_used_bytes = peak_total;
             }
             if let SandboxViolation::CpuFuelExhausted { ref mut limit, .. } = violation
                 && *limit == 0
@@ -348,13 +352,16 @@ impl SliceIsolate {
             clear_wu_and_release(realm);
             return Err(v);
         }
-        let final_net_used = BOA_KV_MEM_BUDGET.with(|m| m.replace((0, usize::MAX)).0);
+        let final_total_used = BOA_KV_MEM_BUDGET.with(|m| m.replace((0, usize::MAX)).0);
+        let final_net_used = final_total_used.saturating_sub(baseline_mem_used);
         let combined_used = final_net_used.max(peak_boa_heap);
         if combined_used > initial_net_used {
             let added = combined_used - initial_net_used;
             if let Err(v) = self.compartment.alloc_memory(added) {
-                self.compartment.memory_used_bytes =
-                    baseline_mem_used.saturating_add(combined_used);
+                self.compartment.memory_used_bytes = self
+                    .compartment
+                    .memory_used_bytes
+                    .max(baseline_mem_used.saturating_add(combined_used));
                 clear_wu_and_release(realm);
                 return Err(v);
             }
