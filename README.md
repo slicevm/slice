@@ -7,7 +7,7 @@
 Run untrusted AI agent code, multi-tenant SaaS plugins, and full-stack edge services in `< 1 us` cold starts and `13 - 22 MB` RSS -- with capability sandboxing, egress DLP, and `< 5 us` state rollbacks built into the runtime.
 
 [![CI](https://github.com/slicevm/slice/actions/workflows/ci.yml/badge.svg)](https://github.com/slicevm/slice/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.15.3-blue)](https://github.com/slicevm/slice/releases)
+[![Version](https://img.shields.io/badge/version-v0.15.4-blue)](https://github.com/slicevm/slice/releases)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](./LICENSE-MIT)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-33%20workloads-brightgreen)](./tests/reports/latest.md)
@@ -25,7 +25,7 @@ Modern JS runtimes were built to run trusted code in long-lived processes. When 
 
 **Slice removes that tax.** Built from scratch in 100% safe-boundary Rust, Slice combines sub-microsecond isolate boot, deterministic resource cages, and instant copy-on-write state rollbacks into a single ~7 MB binary.
 
-| Capability | Slice (`v0.15.3`) | Bun / Deno / Node.js | Containers / MicroVMs |
+| Capability | Slice (`v0.15.4`) | Bun / Deno / Node.js | Containers / MicroVMs |
 | :--- | :--- | :--- | :--- |
 | **Cold Start Latency** | **`0.85 us` P50** (`1.61 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
 | **1,000-Tenant Density** | **`1.04 ms` total (`8.25 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
@@ -189,18 +189,18 @@ See [`SECURITY.md`](./SECURITY.md) for the full threat model and private vulnera
 ## Benchmarks at a Glance
 
 <!-- BENCHMARK_SUMMARY_START -->
-Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.15.3`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v27.0.0-alpha.0.1.1`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
+Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.15.4`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v27.0.0-alpha.0.1.1`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
 
-| Metric (`Linux x86_64`) | Slice (`v0.15.3`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v27.0.0-alpha.0.1.1`) |
+| Metric (`Linux x86_64`) | Slice (`v0.15.4`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v27.0.0-alpha.0.1.1`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Isolate Cold Start (`P50` / `P99`)** | **`0.86 us` / `2.57 us`** | Process / VM | Process / VM | Process / VM |
-| **1,000-Tenant Swarm (Boot + Exec)** | **`1.20 ms` (`8.75 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
-| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`144,593 req/s`** (Tier-0) / **`145,947 req/s`** (Tier-1) | `99,591 req/s` | `93,865 req/s` | `56,458 req/s` |
-| **33-Workload Cold `.cas` Total** | **`441.5 ms`** (`1.67x` Bun / `5.77x` Node) | `738.4 ms` | `1,768.8 ms` | `2,547.8 ms` |
-| **33-Workload `--warm` Pooled Total** | **`146.2 ms`** (`5.05x` Bun / `17.43x` Node) | `738.4 ms` | `1,768.8 ms` | `2,547.8 ms` |
-| **Peak Memory (`Max RSS` Range)** | **`13.75 - 22.50 MB`** | `36.00 - 48.00 MB` | `45.59 - 62.22 MB` | `68.97 - 90.35 MB` |
+| **Isolate Cold Start (`P50` / `P99`)** | **`0.90 us` / `1.70 us`** | Process / VM | Process / VM | Process / VM |
+| **1,000-Tenant Swarm (Boot + Exec)** | **`1.21 ms` (`8.50 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
+| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`160,633 req/s`** (Tier-0) / **`165,650 req/s`** (Tier-1) | `97,518 req/s` | `95,686 req/s` | `54,323 req/s` |
+| **33-Workload Cold `.cas` Total** | **`445.3 ms`** (`1.69x` Bun / `5.81x` Node) | `752.6 ms` | `1,796.9 ms` | `2,588.6 ms` |
+| **33-Workload `--warm` Pooled Total** | **`159.3 ms`** (`4.72x` Bun / `16.25x` Node) | `752.6 ms` | `1,796.9 ms` | `2,588.6 ms` |
+| **Peak Memory (`Max RSS` Range)** | **`13.75 - 22.88 MB`** | `36.38 - 48.63 MB` | `45.19 - 61.78 MB` | `68.70 - 91.53 MB` |
 
-Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`7a5a18f`, `2026-12-01T23:53:26Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.3_20261201_235326Z_7a5a18f.md`](./tests/reports/bench_v0.15.3_20261201_235326Z_7a5a18f.md)).
+Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`4d78a1b`, `2026-12-03T06:11:20Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.4_20261203_061120Z_4d78a1b.md`](./tests/reports/bench_v0.15.4_20261203_061120Z_4d78a1b.md)).
 <!-- BENCHMARK_SUMMARY_END -->
 
 Reproduce the full Linux `x86_64` Docker benchmark suite on your own hardware:
@@ -248,7 +248,7 @@ Full guides and architecture references live under [`docs/`](./docs/README.md):
 * **Report bugs or request features**: Open an issue on [GitHub Issues](https://github.com/slicevm/slice/issues).
 * **Report security findings privately**: Use [GitHub Private Vulnerability Reporting](https://github.com/slicevm/slice/security/advisories/new) -- see [`SECURITY.md`](./SECURITY.md).
 * **Deploy to the cloud**: Run your Slice workloads managed on **[slicevm.com](https://slicevm.com)** (Slice Cloud).
-* **Follow releases**: Star the repository to track upcoming milestones (`v0.15.3` virtual VFS mounts & artifacts, `Slice.ext` host extensions, C10K+ async reactor & live streaming, macOS builds, MCU embeddability; `v0.16.0` HTTP/2, Durable Objects, Landlock/seccomp-bpf).
+* **Follow releases**: Star the repository to track upcoming milestones (`v0.15.4` virtual VFS mounts & artifacts, `Slice.ext` host extensions, C10K+ async reactor & live streaming, macOS builds, MCU embeddability; `v0.16.0` HTTP/2, Durable Objects, Landlock/seccomp-bpf).
 
 ## License
 
