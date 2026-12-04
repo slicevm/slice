@@ -247,7 +247,7 @@ pub fn collect_eager_module_indices(
     modules: &[(String, String)],
     subset_pruned: &[bool],
 ) -> FxHashSet<usize> {
-    use oxc::ast::ast::{Expression, ObjectPropertyKind, PropertyKind, Statement};
+    use oxc::ast::ast::{Expression, ObjectMethodKind, ObjectPropertyKind, Statement};
     use oxc::span::GetSpan;
 
     fn extract_eager_require_ids(
@@ -336,8 +336,8 @@ pub fn collect_eager_module_indices(
                                 assign.right.without_parentheses()
                         {
                             for prop in &obj.properties {
-                                if let ObjectPropertyKind::ObjectProperty(p) = prop
-                                    && p.kind == PropertyKind::Get
+                                if let ObjectPropertyKind::MethodProperty(p) = prop
+                                    && p.kind == ObjectMethodKind::Get
                                 {
                                     let sp = p.value.span();
                                     deferred_spans.push((sp.start as usize, sp.end as usize));

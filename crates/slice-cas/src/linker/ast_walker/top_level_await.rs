@@ -117,6 +117,9 @@ fn expr_has_tla(expr: &Expression<'_>) -> bool {
                 (p.key.is_computed() && p.key.as_expression().is_some_and(expr_has_tla))
                     || expr_has_tla(&p.value)
             }
+            ObjectPropertyKind::MethodProperty(m) => {
+                m.key.is_computed() && m.key.as_expression().is_some_and(expr_has_tla)
+            }
             ObjectPropertyKind::SpreadProperty(sp) => expr_has_tla(&sp.argument),
         }),
         Expression::TemplateLiteral(t) => t.expressions.iter().any(expr_has_tla),

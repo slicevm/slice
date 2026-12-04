@@ -133,7 +133,7 @@ This creates five files:
 *(To scaffold a full-stack SvelteKit 3 + Svelte 5 SSR project with `@slicevm/adapter-sveltekit`, pass `--template=sveltekit`: `slice init ./my-app --template=sveltekit`.)*
 
 ### Step 1b: Type-Checking (`tsc --noEmit`), Syntax Checking (`slice check`) & Linting (`oxlint` / `Biome`)
-At runtime and during `slice pack` / `slice compile`, Slice uses the native Rust **Oxc (`v0.160.0`)** compiler to transpile `.ts` and `.tsx` in microseconds without waiting for the TypeScript type-checker. For fast syntax checks, static type validation, linting, and code formatting in your IDE or CI pipeline:
+At runtime and during `slice pack` / `slice compile`, Slice uses the native Rust **Oxc (`v0.161.0`)** compiler to transpile `.ts` and `.tsx` in microseconds without waiting for the TypeScript type-checker. For fast syntax checks, static type validation, linting, and code formatting in your IDE or CI pipeline:
 ```bash
 # Instant native Oxc syntax check without executing code:
 slice check ./src/index.ts

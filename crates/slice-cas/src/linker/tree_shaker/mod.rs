@@ -105,6 +105,9 @@ pub(super) fn expr_contains_assignment(expr: &oxc::ast::ast::Expression<'_>) -> 
                     && op.key.as_expression().is_some_and(expr_contains_assignment))
                     || expr_contains_assignment(&op.value)
             }
+            ObjectPropertyKind::MethodProperty(m) => {
+                m.key.is_computed() && m.key.as_expression().is_some_and(expr_contains_assignment)
+            }
             ObjectPropertyKind::SpreadProperty(sp) => expr_contains_assignment(&sp.argument),
         }),
         Expression::ArrayExpression(arr) => arr.elements.iter().any(|el| match el {

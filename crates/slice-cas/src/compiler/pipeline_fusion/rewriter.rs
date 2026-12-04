@@ -329,8 +329,18 @@ fn walk_expr<'a>(
         }
         Expression::ObjectExpression(obj) => {
             for prop in &obj.properties {
-                if let oxc::ast::ast::ObjectPropertyKind::ObjectProperty(p) = prop {
-                    walk_expr(&p.value, src, pfx, counter, out);
+                match prop {
+                    oxc::ast::ast::ObjectPropertyKind::ObjectProperty(p) => {
+                        walk_expr(&p.value, src, pfx, counter, out);
+                    }
+                    oxc::ast::ast::ObjectPropertyKind::MethodProperty(m) => {
+                        if let Some(body) = &m.value.body {
+                            for s in &body.statements {
+                                walk_stmt(s, src, pfx, counter, out);
+                            }
+                        }
+                    }
+                    oxc::ast::ast::ObjectPropertyKind::SpreadProperty(_) => {}
                 }
             }
         }

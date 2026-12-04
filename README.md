@@ -27,8 +27,8 @@ Modern JS runtimes were built to run trusted code in long-lived processes. When 
 
 | Capability | Slice (`v0.15.4`) | Bun / Deno / Node.js | Containers / MicroVMs |
 | :--- | :--- | :--- | :--- |
-| **Cold Start Latency** | **`0.85 us` P50** (`1.61 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
-| **1,000-Tenant Density** | **`1.04 ms` total (`8.25 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
+| **Cold Start Latency** | **`0.90 us` P50** (`1.70 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
+| **1,000-Tenant Density** | **`1.21 ms` total (`8.50 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
 | **Zero-Trust Sandbox** | Built-in SES + OCap + Fuel/Heap Cage | Process / flag-level | External hypervisor |
 | **State Rollbacks** | **`< 5 us` CoW VFS + KV snapshots** | Not built-in | Slow disk/VM snapshots |
 | **Secret Leak Defense** | **Streaming Egress DLP** (raw/hex/B64) | External proxy required | External proxy required |
@@ -45,7 +45,7 @@ Give LLMs a real TypeScript runtime without risking your host or secrets. Fork m
 Run customer-authored TypeScript hooks, webhooks, and automations in-process with zero ambient authority. Every tenant gets an attenuated `CapabilityToken` (`allow_read`, `allow_write`, `allow_net`, `allow_env`, `allow_exec`), DNS-rebinding & cloud-metadata SSRF blocking, and zero cross-tenant state leakage across pooled `--warm` executions.
 
 ### 3. High-Throughput Edge Services & Single-Binary Deploys
-Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`159,866 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
+Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`165,650 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
 
 ---
 
@@ -248,7 +248,19 @@ Full guides and architecture references live under [`docs/`](./docs/README.md):
 * **Report bugs or request features**: Open an issue on [GitHub Issues](https://github.com/slicevm/slice/issues).
 * **Report security findings privately**: Use [GitHub Private Vulnerability Reporting](https://github.com/slicevm/slice/security/advisories/new) -- see [`SECURITY.md`](./SECURITY.md).
 * **Deploy to the cloud**: Run your Slice workloads managed on **[slicevm.com](https://slicevm.com)** (Slice Cloud).
-* **Follow releases**: Star the repository to track upcoming milestones (`v0.15.4` virtual VFS mounts & artifacts, `Slice.ext` host extensions, C10K+ async reactor & live streaming, macOS builds, MCU embeddability; `v0.16.0` HTTP/2, Durable Objects, Landlock/seccomp-bpf).
+* **Follow releases**: Star the repository to track upcoming milestones (`v0.16.0` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; future HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
+
+---
+
+## Built With & Acknowledgements
+
+Slice stands on the shoulders of an extraordinary pure-Rust open-source ecosystem. Special recognition goes to:
+
+* **[Boa (`boa-dev/boa`)](https://github.com/boa-dev/boa)** -- Slice's Tier-1 ECMAScript execution engine is powered by **Boa (`boa_engine` `v0.22.0`)**, a spec-compliant JavaScript engine written in Rust. Huge thanks to the Boa maintainers and contributors for making a pure-Rust, memory-safe, embeddable ES2024+ engine possible. Slice maintains a small set of vendored patches on top of `boa_engine` (under `vendor/boa_engine/`) for deterministic CPU fuel/heap/wall-clock cages, precompiled `SLCB` bytecode caching, and monomorphic inline caches.
+* **[Oxc (`oxc-project/oxc`)](https://github.com/oxc-project/oxc)** -- Powers Slice's microsecond AOT TypeScript/TSX compiler, semantic analyzer, AST bundler, and dead-export tree-shaker (`oxc v0.161.0`).
+* **[Wasmi (`wasmi-labs/wasmi`)](https://github.com/wasmi-labs/wasmi)** -- Powers Slice's pure-Rust, fuel-metered WebAssembly runtime (`wasmi v2.0.5`).
+* **[Regress (`ridiculousfish/regress`)](https://github.com/ridiculousfish/regress)** -- Powers ECMAScript regular expression execution (with Slice's vendored backtracking fuel and deadline metering in `vendor/regress/`).
+* **[BLAKE3](https://github.com/BLAKE3-team/BLAKE3)**, **[Rustls](https://github.com/rustls/rustls)**, and **[Ring](https://github.com/briansmith/ring)** -- Power zero-`stat()` content-addressed `.cas` hashing, TLS 1.3 transport, and WebCrypto/`node:crypto`.
 
 ## License
 

@@ -191,6 +191,14 @@ where
                             }
                             walk_expr(&p.value, visit);
                         }
+                        ObjectPropertyKind::MethodProperty(m) => {
+                            if m.key.is_computed()
+                                && let Some(ke) = m.key.as_expression()
+                            {
+                                walk_expr(ke, visit);
+                            }
+                            walk_function(&m.value, visit);
+                        }
                         ObjectPropertyKind::SpreadProperty(sp) => walk_expr(&sp.argument, visit),
                     }
                 }

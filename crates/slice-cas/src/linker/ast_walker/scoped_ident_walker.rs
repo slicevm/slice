@@ -390,6 +390,14 @@ fn walk_expr(
                         }
                         walk_expr(&p.value, shadowed, live_map, edits);
                     }
+                    ObjectPropertyKind::MethodProperty(m) => {
+                        if m.key.is_computed()
+                            && let Some(ke) = m.key.as_expression()
+                        {
+                            walk_expr(ke, shadowed, live_map, edits);
+                        }
+                        walk_function_node(&m.value, true, shadowed, live_map, edits);
+                    }
                     ObjectPropertyKind::SpreadProperty(sp) => {
                         walk_expr(&sp.argument, shadowed, live_map, edits);
                     }
