@@ -193,14 +193,14 @@ Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `
 
 | Metric (`Linux x86_64`) | Slice (`v0.15.5`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v27.0.0-alpha.0.1.1`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Isolate Cold Start (`P50` / `P99`)** | **`0.88 us` / `1.66 us`** | Process / VM | Process / VM | Process / VM |
-| **1,000-Tenant Swarm (Boot + Exec)** | **`1.13 ms` (`8.62 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
-| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`158,411 req/s`** (Tier-0) / **`141,377 req/s`** (Tier-1) | `94,469 req/s` | `91,846 req/s` | `55,130 req/s` |
-| **33-Workload Cold `.cas` Total** | **`479.2 ms`** (`1.77x` Bun / `5.79x` Node) | `848.8 ms` | `1,938.8 ms` | `2,776.7 ms` |
-| **33-Workload `--warm` Pooled Total** | **`162.6 ms`** (`5.22x` Bun / `17.08x` Node) | `848.8 ms` | `1,938.8 ms` | `2,776.7 ms` |
-| **Peak Memory (`Max RSS` Range)** | **`13.88 - 23.00 MB`** | `36.50 - 48.63 MB` | `45.73 - 62.17 MB` | `68.37 - 90.10 MB` |
+| **Isolate Cold Start (`P50` / `P99`)** | **`0.88 us` / `1.61 us`** | Process / VM | Process / VM | Process / VM |
+| **1,000-Tenant Swarm (Boot + Exec)** | **`1.08 ms` (`8.38 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
+| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`144,535 req/s`** (Tier-0) / **`173,242 req/s`** (Tier-1) | `85,096 req/s` | `88,425 req/s` | `56,019 req/s` |
+| **33-Workload Cold `.cas` Total** | **`445.8 ms`** (`1.67x` Bun / `5.76x` Node) | `746.1 ms` | `1,763.1 ms` | `2,569.5 ms` |
+| **33-Workload `--warm` Pooled Total** | **`159.0 ms`** (`4.69x` Bun / `16.16x` Node) | `746.1 ms` | `1,763.1 ms` | `2,569.5 ms` |
+| **Peak Memory (`Max RSS` Range)** | **`14.13 - 23.00 MB`** | `36.63 - 47.88 MB` | `45.72 - 61.92 MB` | `68.47 - 89.73 MB` |
 
-Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`345651b`, `2026-12-04T19:32:20Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.5_20261204_193220Z_345651b.md`](./tests/reports/bench_v0.15.5_20261204_193220Z_345651b.md)).
+Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`2417866`, `2026-12-04T20:07:36Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.5_20261204_200736Z_2417866.md`](./tests/reports/bench_v0.15.5_20261204_200736Z_2417866.md)).
 <!-- BENCHMARK_SUMMARY_END -->
 
 Reproduce the full Linux `x86_64` Docker benchmark suite on your own hardware:
