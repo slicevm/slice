@@ -1,8 +1,8 @@
 //! Side-Effect, Receiver, and Scope-Hazard Classifiers for Array Pipeline Fusion.
 
 use oxc::ast::ast::{
-    Argument, ArrayExpressionElement, ChainElement, Expression, ObjectPropertyKind, PropertyKind,
-    UnaryOperator,
+    Argument, ArrayExpressionElement, ChainElement, Expression, ObjectMethodKind,
+    ObjectPropertyKind, UnaryOperator,
 };
 use oxc::span::GetSpan;
 
@@ -90,6 +90,12 @@ pub(super) fn expr_contains_fusion_hazard(expr: &Expression<'_>, src: &str) -> b
                         .as_expression()
                         .is_some_and(|e| expr_contains_fusion_hazard(e, src)))
                     || expr_contains_fusion_hazard(&p.value, src)
+            }
+            ObjectPropertyKind::MethodProperty(m) => {
+                m.key.is_computed()
+                    && m.key
+                        .as_expression()
+                        .is_some_and(|e| expr_contains_fusion_hazard(e, src))
             }
             ObjectPropertyKind::SpreadProperty(sp) => {
                 expr_contains_fusion_hazard(&sp.argument, src)
@@ -193,12 +199,18 @@ pub(super) fn expr_has_observable_side_effect(expr: &Expression<'_>) -> bool {
         }
         Expression::ObjectExpression(obj) => obj.properties.iter().any(|prop| match prop {
             ObjectPropertyKind::ObjectProperty(p) => {
-                p.kind != PropertyKind::Init
-                    || (p.key.is_computed()
-                        && p.key
+                (p.key.is_computed()
+                    && p.key
+                        .as_expression()
+                        .is_some_and(expr_has_observable_side_effect))
+                    || expr_has_observable_side_effect(&p.value)
+            }
+            ObjectPropertyKind::MethodProperty(m) => {
+                m.kind != ObjectMethodKind::Method
+                    || (m.key.is_computed()
+                        && m.key
                             .as_expression()
                             .is_some_and(expr_has_observable_side_effect))
-                    || expr_has_observable_side_effect(&p.value)
             }
             ObjectPropertyKind::SpreadProperty(sp) => expr_has_observable_side_effect(&sp.argument),
         }),

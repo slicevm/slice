@@ -352,7 +352,7 @@ fn is_supported_expr(expr: &Expression<'_>, in_function_depth: usize) -> bool {
         }),
         Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| match prop {
             ObjectPropertyKind::ObjectProperty(p) => {
-                if p.method || p.key.is_computed() {
+                if p.key.is_computed() {
                     return false;
                 }
                 let key_ok = matches!(
@@ -363,7 +363,7 @@ fn is_supported_expr(expr: &Expression<'_>, in_function_depth: usize) -> bool {
                 );
                 key_ok && is_supported_expr(&p.value, in_function_depth)
             }
-            ObjectPropertyKind::SpreadProperty(_) => false,
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => false,
         }),
         Expression::ArrowFunctionExpression(arrow) => {
             // Disallow nested closures (arrow inside function/arrow) since Tier-0 has flat env_vars

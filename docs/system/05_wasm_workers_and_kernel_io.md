@@ -1,10 +1,10 @@
 # Pure-Rust WebAssembly, Capability-Attenuated Web Workers & Direct Kernel I/O
 
-This document covers Slice's Pure-Rust WebAssembly engine ([`wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) via `wasmi` `v2.0.0`), capability-attenuated MicroVM Web Workers and `node:worker_threads` ([`workers.rs`](../../crates/slice-engine/src/runtime/workers.rs)), direct kernel completion rings ([`slice-io`](../../crates/slice-io/src/lib.rs): Linux `io_uring` & Windows `IOCP`), and OS-native kernel event file watching ([`OsNativeFileWatcher`](../../crates/slice-cli/src/config/watcher.rs)).
+This document covers Slice's Pure-Rust WebAssembly engine ([`wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) via `wasmi` `v2.0.5`), capability-attenuated MicroVM Web Workers and `node:worker_threads` ([`workers.rs`](../../crates/slice-engine/src/runtime/workers.rs)), direct kernel completion rings ([`slice-io`](../../crates/slice-io/src/lib.rs): Linux `io_uring` & Windows `IOCP`), and OS-native kernel event file watching ([`OsNativeFileWatcher`](../../crates/slice-cli/src/config/watcher.rs)).
 
 ---
 
-## 1. Pure-Rust WebAssembly Engine (`wasmi` `v2.0.0`), Shared Per-Isolate `Store` & 5-Ring WASM Cage
+## 1. Pure-Rust WebAssembly Engine (`wasmi` `v2.0.5`), Shared Per-Isolate `Store` & 5-Ring WASM Cage
 
 Implemented across [`crates/slice-engine/src/runtime/wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) ([`mod.rs`](../../crates/slice-engine/src/runtime/wasm/mod.rs), [`store.rs`](../../crates/slice-engine/src/runtime/wasm/store.rs), [`memory.rs`](../../crates/slice-engine/src/runtime/wasm/memory.rs), [`linking.rs`](../../crates/slice-engine/src/runtime/wasm/linking.rs), [`values.rs`](../../crates/slice-engine/src/runtime/wasm/values.rs)) and [`crates/slice-engine/src/preludes/09_wasm.js`](../../crates/slice-engine/src/preludes/09_wasm.js):
 

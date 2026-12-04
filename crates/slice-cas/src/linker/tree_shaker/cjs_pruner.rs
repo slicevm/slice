@@ -152,24 +152,24 @@ pub fn prune_and_minify_cjs_module_ast(
                     oxc::ast::ast::ObjectPropertyKind::ObjectProperty(op) => {
                         !op.key.is_computed() && op.key.name().is_some()
                     }
+                    oxc::ast::ast::ObjectPropertyKind::MethodProperty(mp) => {
+                        !mp.key.is_computed() && mp.key.name().is_some()
+                    }
                     oxc::ast::ast::ObjectPropertyKind::SpreadProperty(_) => false,
                 });
                 if !all_static_named {
                     break;
                 }
                 let before_len = obj.properties.len();
-                obj.properties.retain(|p| {
-                    let oxc::ast::ast::ObjectPropertyKind::ObjectProperty(op) = p else {
-                        return true;
-                    };
-                    let Some(k_name) = op.key.name() else {
-                        return true;
-                    };
-                    if k_name.as_str().is_some_and(|s| used_set.contains(s)) {
-                        return true;
-                    }
-                    let is_pure_droppable = op.kind == oxc::ast::ast::PropertyKind::Get
-                        || matches!(
+                obj.properties.retain(|p| match p {
+                    oxc::ast::ast::ObjectPropertyKind::ObjectProperty(op) => {
+                        let Some(k_name) = op.key.name() else {
+                            return true;
+                        };
+                        if k_name.as_str().is_some_and(|s| used_set.contains(s)) {
+                            return true;
+                        }
+                        let is_pure_droppable = matches!(
                             op.value.without_parentheses(),
                             oxc::ast::ast::Expression::Identifier(_)
                                 | oxc::ast::ast::Expression::FunctionExpression(_)
@@ -180,7 +180,23 @@ pub fn prune_and_minify_cjs_module_ast(
                                 | oxc::ast::ast::Expression::BooleanLiteral(_)
                                 | oxc::ast::ast::Expression::NullLiteral(_)
                         );
-                    !is_pure_droppable
+                        !is_pure_droppable
+                    }
+                    oxc::ast::ast::ObjectPropertyKind::MethodProperty(mp) => {
+                        let Some(k_name) = mp.key.name() else {
+                            return true;
+                        };
+                        if k_name.as_str().is_some_and(|s| used_set.contains(s)) {
+                            return true;
+                        }
+                        let is_pure_droppable = matches!(
+                            mp.kind,
+                            oxc::ast::ast::ObjectMethodKind::Get
+                                | oxc::ast::ast::ObjectMethodKind::Method
+                        );
+                        !is_pure_droppable
+                    }
+                    oxc::ast::ast::ObjectPropertyKind::SpreadProperty(_) => true,
                 });
                 if obj.properties.len() != before_len {
                     let mut kept_refs = Vec::new();
