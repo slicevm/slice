@@ -189,18 +189,18 @@ See [`SECURITY.md`](./SECURITY.md) for the full threat model and private vulnera
 ## Benchmarks at a Glance
 
 <!-- BENCHMARK_SUMMARY_START -->
-Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.15.4`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v27.0.0-alpha.0.1.1`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
+Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.15.5`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v27.0.0-alpha.0.1.1`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
 
-| Metric (`Linux x86_64`) | Slice (`v0.15.4`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v27.0.0-alpha.0.1.1`) |
+| Metric (`Linux x86_64`) | Slice (`v0.15.5`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v27.0.0-alpha.0.1.1`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Isolate Cold Start (`P50` / `P99`)** | **`0.90 us` / `1.70 us`** | Process / VM | Process / VM | Process / VM |
-| **1,000-Tenant Swarm (Boot + Exec)** | **`1.21 ms` (`8.50 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
-| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`160,633 req/s`** (Tier-0) / **`165,650 req/s`** (Tier-1) | `97,518 req/s` | `95,686 req/s` | `54,323 req/s` |
-| **33-Workload Cold `.cas` Total** | **`445.3 ms`** (`1.69x` Bun / `5.81x` Node) | `752.6 ms` | `1,796.9 ms` | `2,588.6 ms` |
-| **33-Workload `--warm` Pooled Total** | **`159.3 ms`** (`4.72x` Bun / `16.25x` Node) | `752.6 ms` | `1,796.9 ms` | `2,588.6 ms` |
-| **Peak Memory (`Max RSS` Range)** | **`13.75 - 22.88 MB`** | `36.38 - 48.63 MB` | `45.19 - 61.78 MB` | `68.70 - 91.53 MB` |
+| **Isolate Cold Start (`P50` / `P99`)** | **`0.88 us` / `1.66 us`** | Process / VM | Process / VM | Process / VM |
+| **1,000-Tenant Swarm (Boot + Exec)** | **`1.13 ms` (`8.62 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
+| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`158,411 req/s`** (Tier-0) / **`141,377 req/s`** (Tier-1) | `94,469 req/s` | `91,846 req/s` | `55,130 req/s` |
+| **33-Workload Cold `.cas` Total** | **`479.2 ms`** (`1.77x` Bun / `5.79x` Node) | `848.8 ms` | `1,938.8 ms` | `2,776.7 ms` |
+| **33-Workload `--warm` Pooled Total** | **`162.6 ms`** (`5.22x` Bun / `17.08x` Node) | `848.8 ms` | `1,938.8 ms` | `2,776.7 ms` |
+| **Peak Memory (`Max RSS` Range)** | **`13.88 - 23.00 MB`** | `36.50 - 48.63 MB` | `45.73 - 62.17 MB` | `68.37 - 90.10 MB` |
 
-Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`4d78a1b`, `2026-12-03T06:11:20Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.4_20261203_061120Z_4d78a1b.md`](./tests/reports/bench_v0.15.4_20261203_061120Z_4d78a1b.md)).
+Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`345651b`, `2026-12-04T19:32:20Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.5_20261204_193220Z_345651b.md`](./tests/reports/bench_v0.15.5_20261204_193220Z_345651b.md)).
 <!-- BENCHMARK_SUMMARY_END -->
 
 Reproduce the full Linux `x86_64` Docker benchmark suite on your own hardware:
