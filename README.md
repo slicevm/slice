@@ -248,7 +248,7 @@ Full guides and architecture references live under [`docs/`](./docs/README.md):
 * **Report bugs or request features**: Open an issue on [GitHub Issues](https://github.com/slicevm/slice/issues).
 * **Report security findings privately**: Use [GitHub Private Vulnerability Reporting](https://github.com/slicevm/slice/security/advisories/new) -- see [`SECURITY.md`](./SECURITY.md).
 * **Deploy to the cloud**: Run your Slice workloads managed on **[slicevm.com](https://slicevm.com)** (Slice Cloud).
-* **Follow releases**: Star the repository to track upcoming milestones (`v0.16.0` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; future HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
+* **Follow releases**: Star the repository to track upcoming milestones (`v0.15.5` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; `v0.16.0` HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
 
 ---
 
