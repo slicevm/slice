@@ -12,6 +12,7 @@ Run untrusted AI agent code, multi-tenant SaaS plugins, and full-stack edge serv
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](./LICENSE-MIT)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-33%20workloads-brightgreen)](./tests/reports/latest.md)
 [![Docs](https://img.shields.io/badge/docs-index-informational)](./docs/README.md)
+[![Sponsor](https://img.shields.io/badge/sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/slicevm)
 
 [Quickstart](#30-second-quickstart) | [Slice Cloud](https://slicevm.com) | [Use Cases](#built-for-three-workloads) | [Benchmarks](#benchmarks-at-a-glance) | [Security Model](#5-ring-zero-trust-security) | [Documentation](#documentation)
 
@@ -248,6 +249,7 @@ Full guides and architecture references live under [`docs/`](./docs/README.md):
 * **Report bugs or request features**: Open an issue on [GitHub Issues](https://github.com/slicevm/slice/issues).
 * **Report security findings privately**: Use [GitHub Private Vulnerability Reporting](https://github.com/slicevm/slice/security/advisories/new) -- see [`SECURITY.md`](./SECURITY.md).
 * **Deploy to the cloud**: Run your Slice workloads managed on **[slicevm.com](https://slicevm.com)** (Slice Cloud).
+* **Support development**: Sponsor Slice on [GitHub Sponsors](https://github.com/sponsors/slicevm) to fund ongoing runtime, security, and platform work.
 * **Follow releases**: Star the repository to track upcoming milestones (`v0.15.5` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; `v0.16.0` HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
 
 ---
