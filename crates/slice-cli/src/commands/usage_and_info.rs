@@ -39,6 +39,9 @@ pub(crate) fn print_usage() {
         "  slice mcp [--smoke-test] [--audit-egress=SEC]  Start built-in Model Context Protocol (MCP) JSON-RPC 2.0 server"
     );
     println!(
+        "  slice cloud <subcommand>                       Manage Slice Cloud accounts, functions, MCP servers, and API keys (slice cloud help)"
+    );
+    println!(
         "  slice repl                                     Start interactive SES-Locked TypeScript/JS shell"
     );
     println!(

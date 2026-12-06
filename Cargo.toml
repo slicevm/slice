@@ -5,6 +5,7 @@ members = [
     "crates/slice-io",
     "crates/slice-sandbox",
     "crates/slice-engine",
+    "crates/slice-cloud",
     "crates/slice-cli",
 ]
 

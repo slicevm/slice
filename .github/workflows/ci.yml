@@ -49,6 +49,44 @@ jobs:
       - name: Run workspace unit tests
         run: cargo test --workspace --locked
 
+  cli-guardrails:
+    name: CLI Guardrails (Deps, Size & Startup)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Verify dependency deny-list and static-init audit
+        run: bash scripts/ci_guardrails.sh deps
+
+      - name: Verify --no-default-features build, clippy, and tests
+        run: |
+          cargo clippy -p slice-cli --no-default-features --all-targets --locked -- -D warnings
+          cargo test -p slice-cli --no-default-features --locked
+
+      - name: Build PR release binary and compare binary size & startup latency vs merge-base
+        if: github.event_name == 'pull_request'
+        run: |
+          cargo build --release --locked --bin slice
+          cp target/release/slice /tmp/slice-pr
+          MERGE_BASE="$(git merge-base origin/${{ github.base_ref }} HEAD)"
+          git worktree add --detach /tmp/slice-base-wt "$MERGE_BASE"
+          (cd /tmp/slice-base-wt && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-base" cargo build --release --locked --bin slice)
+          cp "$GITHUB_WORKSPACE/target-base/release/slice" /tmp/slice-base
+          git worktree remove --force /tmp/slice-base-wt
+          bash scripts/ci_guardrails.sh size /tmp/slice-base /tmp/slice-pr
+          bash scripts/ci_guardrails.sh startup /tmp/slice-base /tmp/slice-pr
+
   smoke-e2e:
     name: Runtime E2E Smoke Suite (Linux)
     runs-on: ubuntu-latest

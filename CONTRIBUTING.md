@@ -6,11 +6,12 @@ Thank you for your interest in contributing to **Slice (`Nexus-JS`)**! This docu
 
 ## 1. Workspace Architecture
 
-Slice is organized as a Cargo workspace with 5 crates:
+Slice is organized as a Cargo workspace with 6 crates:
 
 | Crate | Path | Responsibility |
 | :--- | :--- | :--- |
-| **`slice-cli`** | [`crates/slice-cli/`](./crates/slice-cli) | Unified CLI binary (`slice run`, `pack`, `build`, `serve`, `test`, `mcp`, `bench`, `eval`, `fmt`, `lint`, `types`, `inspect`, `doctor`). |
+| **`slice-cli`** | [`crates/slice-cli/`](./crates/slice-cli) | Unified CLI binary (`slice init`, `run`, `check`, `test`, `serve`, `pack`, `compile`, `inspect`, `mcp`, `cloud`, `repl`, `doctor`, `verify-security`, `microvm-bench`, `info`). |
+| **`slice-cloud`** | [`crates/slice-cloud/`](./crates/slice-cloud) | Optional (`cloud` feature, default-on) host-side Slice Cloud (`slicevm.com`) control-plane HTTPS client, credential store, and `slice cloud` command family. |
 | **`slice-engine`** | [`crates/slice-engine/`](./crates/slice-engine) | Hybrid 3-Tier JS/TS/Wasm execution engine (`Tier-0` CAS / `Tier-1` Warm `boa_engine` ES2024+ / `Tier-2` Unboxed Numeric VM & `wasmi`). |
 | **`slice-cas`** | [`crates/slice-cas/`](./crates/slice-cas) | Zero-Stat BLAKE3 Content-Addressed Storage (`.cas`), `oxc` TypeScript/JSX compiler, ESM/CJS bundler, and AST tree-shaker. |
 | **`slice-sandbox`** | [`crates/slice-sandbox/`](./crates/slice-sandbox) | 5-Ring Zero-Trust security model: OCap capability verification, path traversal cage, Cloud Metadata SSRF shield, and Linux/x86_64 Intel MPK (`pkey_mprotect`). |
@@ -31,7 +32,7 @@ Slice is organized as a Cargo workspace with 5 crates:
 
 ## 2. Prerequisites & Local Setup
 
-- **Rust Toolchain**: Stable Rust (`1.85+`, `2021` edition) with `cargo` and `clippy`.
+- **Rust Toolchain**: Stable Rust (`1.98+`, `2024` edition) with `cargo`, `rustfmt`, and `clippy`.
 - **Build & Test**:
   ```bash
   # Build the workspace
@@ -64,7 +65,19 @@ Slice is organized as a Cargo workspace with 5 crates:
 
 ---
 
-## 4. Submitting a Pull Request
+## 4. CI Performance, Binary-Size & Dependency Guardrails
+
+Every pull request runs `scripts/ci_guardrails.sh` in the `CLI Guardrails` CI job to guarantee zero regressions for core runtime commands:
+
+1. **Dependency Deny-List & Single-Version TLS**: Fails if `cargo tree -p slice-cli -e normal` pulls in `tokio`, `async-std`, `hyper`, `reqwest`, `ureq`, `openssl`, `openssl-sys`, or `native-tls`, or if `cargo tree -d` shows duplicate versions of `rustls`, `ring`, or `webpki-roots`.
+2. **Static-Initializer Audit**: Fails if `ctor`, `dtor`, `inventory`, `linkme`, or `static_init` appear in `slice-cli`'s dependency tree, preventing pre-dispatch global constructors.
+3. **Stripped Binary Size Budget**: Compares the stripped release `slice` binary against the PR merge-base and fails if growth exceeds `.github/ci-size-budget.txt` (currently `+409600` bytes / `+400 KiB`). Updating the budget requires an explicit, reviewed edit to `.github/ci-size-budget.txt` in the PR.
+4. **Process Startup-Time Benchmark**: Measures `slice --version`, `slice -e 1`, and `slice run <tiny.ts>` over 200 runs (after warm-up) for both merge-base and PR on the same runner, failing if any median regresses by more than `max(3%, 0.3 ms)`.
+5. **Feature Isolation**: Builds, lints, and tests `slice-cli` with `--no-default-features` to guarantee the `cloud` feature remains cleanly optional.
+
+---
+
+## 5. Submitting a Pull Request
 
 1. Fork the repository and create a topic branch from `main`.
 2. Add unit or integration tests covering your change (in `crates/*/tests/`).

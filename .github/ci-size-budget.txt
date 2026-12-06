@@ -1,0 +1,3 @@
+# Maximum allowed stripped release binary size growth per PR (in bytes).
+# Changing this budget requires an explicit, reviewed edit in the PR.
+409600

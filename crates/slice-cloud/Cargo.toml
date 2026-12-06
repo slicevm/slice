@@ -1,0 +1,18 @@
+[package]
+name = "slice-cloud"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host-side Slice Cloud CLI control-plane client, credential store, and command family"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+webpki-roots.workspace = true
+ring.workspace = true
+memchr.workspace = true

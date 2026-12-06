@@ -14,11 +14,16 @@ name = "slice"
 path = "src/main.rs"
 bench = false
 
+[features]
+default = ["cloud"]
+cloud = ["dep:slice-cloud"]
+
 [dependencies]
 slice-cas = { path = "../slice-cas" }
 slice-io = { path = "../slice-io" }
 slice-sandbox = { path = "../slice-sandbox" }
 slice-engine = { path = "../slice-engine" }
+slice-cloud = { path = "../slice-cloud", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
