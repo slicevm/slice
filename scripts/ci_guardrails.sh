@@ -41,10 +41,10 @@ check_deps() {
   dup_out="$(cargo tree -p slice-cli -e normal -d --prefix none || true)"
   for tls_crate in rustls ring webpki-roots; do
     local count
-    count="$(echo "$dup_out" | grep -Ec "^${tls_crate} v" || true)"
+    count="$(echo "$dup_out" | grep -E "^${tls_crate} v" | awk '{print $1, $2}' | sort -u | wc -l || true)"
     if [[ "$count" -gt 1 ]]; then
       echo "FAIL: duplicate versions of '${tls_crate}' detected in slice-cli dependency tree:"
-      echo "$dup_out" | grep -E "^${tls_crate} v" || true
+      echo "$dup_out" | grep -E "^${tls_crate} v" | awk '{print $1, $2}' | sort -u || true
       failed=1
     fi
   done
