@@ -106,6 +106,7 @@ fn cli_entrypoint() -> Result<()> {
         "check" | "--check" | "-c" => cmd_check(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
         "mcp" => cmd_mcp(&args[2..]),
+        "cloud" => cmd_cloud(&args[2..]),
         "repl" => cmd_repl(),
         "doctor" => cmd_doctor(),
         "microvm-bench" => cmd_microvm_bench(&args[2..]),
@@ -124,4 +125,20 @@ fn cli_entrypoint() -> Result<()> {
             cmd_run(&args[1..])
         }
     }
+}
+
+#[cfg(feature = "cloud")]
+fn cmd_cloud(args: &[String]) -> Result<()> {
+    let code = slice_cloud::main(args);
+    if code != 0 {
+        LAST_CLI_EXIT_CODE.store(code, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "cloud"))]
+fn cmd_cloud(_args: &[String]) -> Result<()> {
+    eprintln!("this build has no cloud support");
+    LAST_CLI_EXIT_CODE.store(2, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
 }

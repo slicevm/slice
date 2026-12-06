@@ -2141,9 +2141,23 @@ dependencies = [
  "serde",
  "serde_json",
  "slice-cas",
+ "slice-cloud",
  "slice-engine",
  "slice-io",
  "slice-sandbox",
+]
+
+[[package]]
+name = "slice-cloud"
+version = "0.15.5"
+dependencies = [
+ "memchr",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
 ]
 
 [[package]]
