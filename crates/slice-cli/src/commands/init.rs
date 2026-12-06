@@ -1,12 +1,14 @@
-//! `slice init` project scaffolding command (`default` and `sveltekit` templates).
+//! `slice init` project scaffolding command (`default`, `cloud`, and `sveltekit` templates).
 
 #[cfg(test)]
 pub(crate) use super::init_templates::DEFAULT_SLICE_D_TS;
 use super::init_templates::{
-    DEFAULT_SAMPLE_INDEX_TS, DEFAULT_SAMPLE_TEST_TS, DEFAULT_SLICE_D_TS as SLICE_D_TS_TEMPLATE,
-    DEFAULT_TSCONFIG_JSON, SVELTEKIT_ADAPTER_SLICE_JS, SVELTEKIT_API_ITEMS_SERVER_JS,
-    SVELTEKIT_APP_HTML, SVELTEKIT_HOOKS_SERVER_JS, SVELTEKIT_PAGE_SERVER_JS, SVELTEKIT_PAGE_SVELTE,
-    SVELTEKIT_VITE_CONFIG_JS, format_sveltekit_manifest_toml, format_sveltekit_package_json,
+    CLOUD_SAMPLE_FUNCTION_TS, CLOUD_SAMPLE_TEST_TS, DEFAULT_SAMPLE_INDEX_TS,
+    DEFAULT_SAMPLE_TEST_TS, DEFAULT_SLICE_D_TS as SLICE_D_TS_TEMPLATE, DEFAULT_TSCONFIG_JSON,
+    SVELTEKIT_ADAPTER_SLICE_JS, SVELTEKIT_API_ITEMS_SERVER_JS, SVELTEKIT_APP_HTML,
+    SVELTEKIT_HOOKS_SERVER_JS, SVELTEKIT_PAGE_SERVER_JS, SVELTEKIT_PAGE_SVELTE,
+    SVELTEKIT_VITE_CONFIG_JS, format_cloud_manifest_toml, format_sveltekit_manifest_toml,
+    format_sveltekit_package_json,
 };
 use anyhow::Result;
 use slice_sandbox::SliceManifest;
@@ -87,6 +89,43 @@ fn init_sveltekit_template(target_dir: &Path, project_name: &str) -> Result<()> 
     Ok(())
 }
 
+fn init_cloud_template(target_dir: &Path, project_name: &str) -> Result<()> {
+    let manifest_path = target_dir.join("slice.toml");
+    write_if_missing(&manifest_path, &format_cloud_manifest_toml(project_name))?;
+
+    let dts_path = target_dir.join("slice.d.ts");
+    write_if_missing(&dts_path, SLICE_D_TS_TEMPLATE)?;
+
+    let tsconfig_path = target_dir.join("tsconfig.json");
+    write_if_missing(&tsconfig_path, DEFAULT_TSCONFIG_JSON)?;
+
+    let fn_path = target_dir.join("src").join("sales_chart.ts");
+    write_if_missing(&fn_path, CLOUD_SAMPLE_FUNCTION_TS)?;
+
+    let tests_dir = target_dir.join("tests");
+    std::fs::create_dir_all(&tests_dir)?;
+    let test_path = tests_dir.join("sales_chart.test.ts");
+    write_if_missing(&test_path, CLOUD_SAMPLE_TEST_TS)?;
+
+    println!(
+        "Initialized Slice Cloud project '{}' in {}",
+        project_name,
+        target_dir.display()
+    );
+    println!("  Created {}", manifest_path.display());
+    println!("  Created {}", dts_path.display());
+    println!("  Created {}", tsconfig_path.display());
+    println!("  Created {}", fn_path.display());
+    println!("  Created {}", test_path.display());
+    println!("Next steps:");
+    println!("  slice test                                           (Run local unit tests)");
+    println!(
+        "  slice cloud fn invoke sales_chart --local --input '{{\"region\":\"emea\",\"amounts\":[120,240]}}'"
+    );
+    println!("  slice cloud login && slice cloud deploy              (Deploy to Slice Cloud)");
+    Ok(())
+}
+
 pub(crate) fn cmd_init(args: &[String]) -> Result<()> {
     let mut target_dir = PathBuf::from(".");
     let mut template = String::from("default");
@@ -114,6 +153,9 @@ pub(crate) fn cmd_init(args: &[String]) -> Result<()> {
 
     if template == "sveltekit" || template == "svelte" {
         return init_sveltekit_template(&target_dir, project_name);
+    }
+    if template == "cloud" {
+        return init_cloud_template(&target_dir, project_name);
     }
 
     let manifest_path = target_dir.join("slice.toml");

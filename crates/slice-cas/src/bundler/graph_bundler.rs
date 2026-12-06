@@ -66,10 +66,47 @@ fn entrypoint_needs_bundler_ac() -> &'static aho_corasick::AhoCorasick {
     })
 }
 
+/// Returns `true` if `line`'s first non-whitespace token is `export` followed by whitespace and
+/// `default` followed by a non-identifier character (matching the Slice Cloud function contract).
+pub fn is_contract_export_default_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let Some(after_export) = trimmed.strip_prefix("export") else {
+        return false;
+    };
+    if !after_export
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_whitespace())
+    {
+        return false;
+    }
+    let after_ws = after_export.trim_start();
+    let Some(after_default) = after_ws.strip_prefix("default") else {
+        return false;
+    };
+    match after_default.chars().next() {
+        None => true,
+        Some(c) => !c.is_ascii_alphanumeric() && c != '_' && c != '$',
+    }
+}
+
+/// Bundles a cloud function entry module and all transitive relative/npm dependencies into a
+/// single self-contained JS module ending with `export default __slice_entry;`.
+///
+/// Rejects any module whose emitted code contains a line matching [`is_contract_export_default_line`]
+/// (e.g. inside a template literal) so the bundle is guaranteed to satisfy the cloud function contract.
+pub fn bundle_function_entry_to_source(entry_path: &Path) -> Result<String> {
+    bundle_entrypoint_impl(entry_path, true)
+}
+
 /// Bundles a TypeScript/JavaScript/JSX/TSX entrypoint and its entire transitive dependency graph
 /// (including relative `.ts`/`.tsx`/`.js`/`.jsx` files AND `node_modules` CommonJS/ESM packages)
 /// into a single zero-stat self-contained ECMAScript payload.
 pub fn bundle_entrypoint_with_deps(entry_path: &Path) -> Result<String> {
+    bundle_entrypoint_impl(entry_path, false)
+}
+
+fn bundle_entrypoint_impl(entry_path: &Path, function_mode: bool) -> Result<String> {
     let raw = std::fs::read_to_string(entry_path)
         .with_context(|| format!("Failed to read entrypoint {}", entry_path.display()))?;
     let entry_ext = entry_path
@@ -81,7 +118,7 @@ pub fn bundle_entrypoint_with_deps(entry_path: &Path) -> Result<String> {
 
     // Fast path for single-file scripts with no imports/exports/requires/classes/JSX/WinterTC bridge:
     // return `raw` verbatim so `compile_source_to_bytecode` parses once and preserves exact `(line, col)`.
-    if !is_jsx_entry && !entrypoint_needs_bundler_ac().is_match(&raw) {
+    if !function_mode && !is_jsx_entry && !entrypoint_needs_bundler_ac().is_match(&raw) {
         let _ = is_ts_entry;
         return Ok(raw);
     }
@@ -174,8 +211,24 @@ pub fn bundle_entrypoint_with_deps(entry_path: &Path) -> Result<String> {
 
     // Single-Module Unwrapping + Persistent Realm Cache (`__slice_rc`):
     if visited_order.len() == 1 {
-        let (_, entry_body) = visited_order.pop().unwrap();
+        let (mod_id, entry_body) = visited_order.pop().unwrap();
         let direct_body = rewrite_cjs_require(&entry_body);
+        if function_mode {
+            if direct_body.lines().any(is_contract_export_default_line) {
+                anyhow::bail!(
+                    "module '{}' contains a line matching 'export default' that conflicts with the cloud function contract",
+                    mod_id
+                );
+            }
+            let mut bundle = String::with_capacity(direct_body.len() + 256);
+            bundle.push_str("const __slice_entry = (function() {\n");
+            bundle.push_str("var exports = {}, module = { exports: exports };\n");
+            bundle.push_str(&direct_body);
+            bundle.push_str(
+                "\nreturn (exports && exports.__esModule && Object.prototype.hasOwnProperty.call(exports, \"default\")) ? exports.default : module.exports;\n})();\nexport default __slice_entry;\n",
+            );
+            return Ok(bundle);
+        }
         let rc_key = compute_slice_rc_hex_key(&direct_body);
         let fn_kw = if has_top_level_await(&direct_body) {
             "async function()"
@@ -204,6 +257,17 @@ pub fn bundle_entrypoint_with_deps(entry_path: &Path) -> Result<String> {
             ));
         }
         return Ok(bundle);
+    }
+
+    if function_mode {
+        for (mod_id, body) in &visited_order {
+            if body.lines().any(is_contract_export_default_line) {
+                anyhow::bail!(
+                    "module '{}' contains a line matching 'export default' that conflicts with the cloud function contract",
+                    mod_id
+                );
+            }
+        }
     }
 
     // Pre-extract `ModuleRequireSummary` once per module (`CAS-PERF-02`) to eliminate $O(M^2)$ AST reparsing
@@ -340,6 +404,42 @@ pub fn bundle_entrypoint_with_deps(entry_path: &Path) -> Result<String> {
             "__slice_modules[{}] = function(exports, require, module) {{\n{}\n}};\n",
             entry_mod_idx, entry_body
         ));
+    }
+
+    if function_mode {
+        let mut bundle = String::with_capacity(modules_code.len() + entry_body.len() + 512);
+        bundle.push_str("const __slice_entry = (function() {\n");
+        bundle.push_str("var __slice_modules = [];\n");
+        bundle.push_str("var __slice_cache = [];\n");
+        bundle.push_str("function __slice_require(id) {\n");
+        bundle.push_str(
+            "    if (typeof id === 'string') return globalThis.__slice_cjs_require(id);\n",
+        );
+        bundle.push_str("    var m = __slice_cache[id];\n");
+        bundle.push_str("    if (m) return m.exports;\n");
+        bundle.push_str("    m = __slice_cache[id] = { exports: {} };\n");
+        bundle.push_str("    var fn = __slice_modules[id];\n");
+        bundle.push_str("    if (typeof fn === 'string') { if (globalThis.__slice_init_lazy_getters) globalThis.__slice_init_lazy_getters(); fn = __slice_modules[id] = new Function('exports', 'require', 'module', fn); }\n");
+        bundle.push_str("    fn(m.exports, __slice_require, m);\n");
+        bundle.push_str("    return m.exports;\n");
+        bundle.push_str("}\n");
+        bundle.push_str(&modules_code);
+        if entry_is_imported {
+            bundle.push_str(&format!(
+                "var __ee = __slice_require({});\nreturn (__ee && __ee.__esModule && Object.prototype.hasOwnProperty.call(__ee, \"default\")) ? __ee.default : __ee;\n",
+                entry_mod_idx
+            ));
+        } else {
+            bundle.push_str(
+                "var require = __slice_require, exports = {}, module = { exports: exports };\n",
+            );
+            bundle.push_str(&entry_body);
+            bundle.push_str(
+                "\nreturn (exports && exports.__esModule && Object.prototype.hasOwnProperty.call(exports, \"default\")) ? exports.default : module.exports;\n",
+            );
+        }
+        bundle.push_str("})();\nexport default __slice_entry;\n");
+        return Ok(bundle);
     }
 
     let rc_key = compute_slice_rc_hex_key_parts(&modules_code, &entry_body);

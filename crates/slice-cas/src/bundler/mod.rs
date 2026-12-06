@@ -10,7 +10,9 @@ pub mod graph_bundler;
 pub mod resolver;
 pub mod source_map;
 
-pub use graph_bundler::bundle_entrypoint_with_deps;
+pub use graph_bundler::{
+    bundle_entrypoint_with_deps, bundle_function_entry_to_source, is_contract_export_default_line,
+};
 pub use resolver::{
     ResolverCacheGuard, resolve_module_specifier, resolve_project_entrypoint, strip_jsonc,
     try_file_with_extensions,
