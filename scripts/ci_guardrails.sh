@@ -125,7 +125,7 @@ check_startup() {
   local tmp_ts
   tmp_ts="$(mktemp /tmp/slice_guardrail_XXXXXX.ts)"
   printf 'const x: number = 1 + 2;\n' > "$tmp_ts"
-  trap 'rm -f "$tmp_ts"' EXIT
+  trap "rm -f '${tmp_ts}'" EXIT
 
   python3 - "$BASE_BIN" "$PR_BIN" "$tmp_ts" "$STARTUP_RUNS" "$STARTUP_WARMUP" <<'PY'
 import os, subprocess, sys, time
