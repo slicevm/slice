@@ -365,7 +365,7 @@ fn test_wave5_watch_once_propagates_uncaught_errors() {
 
     let writer_path = script.clone();
     let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(450));
+        std::thread::sleep(Duration::from_millis(180));
         std::fs::write(
             &writer_path,
             "console.log('reloading');\nthrow new Error('watch-reload-uncaught-boom');\n",
