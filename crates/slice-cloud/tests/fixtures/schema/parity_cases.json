@@ -1,0 +1,92 @@
+[
+  {
+    "name": "object_literal_and_jsdoc",
+    "source": "export default function fn(input: {\n  /** Region code */\n  region: string;\n  /** Optional limit */\n  limit?: number;\n  active: boolean;\n}) { return input; }",
+    "expected": {
+      "type": "object",
+      "properties": {
+        "region": { "type": "string", "description": "Region code" },
+        "limit": { "type": "number", "description": "Optional limit" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["region", "active"]
+    }
+  },
+  {
+    "name": "local_interface_and_type_alias",
+    "source": "type Currency = \"USD\" | \"EUR\" | \"GBP\";\ninterface Order {\n  id: string;\n  currency: Currency;\n  tags: string[];\n}\nexport default async function handle(input: Order) { return input; }",
+    "expected": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "currency": { "enum": ["USD", "EUR", "GBP"] },
+        "tags": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "currency", "tags"]
+    }
+  },
+  {
+    "name": "array_generic_and_tuple",
+    "source": "export default (input: { items: Array<number>; pair: [string, boolean] }) => input;",
+    "expected": {
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": { "type": "number" } },
+        "pair": {
+          "type": "array",
+          "prefixItems": [{ "type": "string" }, { "type": "boolean" }],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": ["items", "pair"]
+    }
+  },
+  {
+    "name": "record_and_index_signature",
+    "source": "interface Dict { [k: string]: number }\nexport default function f(input: { counts: Record<string, number>; dict: Dict }) { return input; }",
+    "expected": {
+      "type": "object",
+      "properties": {
+        "counts": { "type": "object", "additionalProperties": { "type": "number" } },
+        "dict": { "type": "object", "additionalProperties": { "type": "number" } }
+      },
+      "required": ["counts", "dict"]
+    }
+  },
+  {
+    "name": "partial_and_intersection",
+    "source": "interface Base { id: string }\ninterface Meta { label: string; count: number }\ntype Patch = Base & Partial<Meta>;\nexport default function f(input: Patch) { return input; }",
+    "expected": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "count": { "type": "number" }
+      },
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "nullable_union_and_unsupported_fallback",
+    "source": "export default function f(input: { note: string | null; raw: Map<string, number> }) { return input; }",
+    "expected": {
+      "type": "object",
+      "properties": {
+        "note": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "raw": {}
+      },
+      "required": ["note", "raw"]
+    }
+  },
+  {
+    "name": "any_unknown_and_untyped_return_null",
+    "source": "export default function f(input: unknown) { return input; }",
+    "expected": null
+  },
+  {
+    "name": "untyped_param_returns_null",
+    "source": "export default function f(input) { return input; }",
+    "expected": null
+  }
+]

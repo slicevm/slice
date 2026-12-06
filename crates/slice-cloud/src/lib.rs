@@ -12,8 +12,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+pub mod auth;
 pub mod cli;
 pub mod credentials;
+pub mod deploy;
+pub mod function;
 pub mod http;
+pub mod manifest;
 
 pub use cli::{CloudError, ExitCode, OutputMode, main};

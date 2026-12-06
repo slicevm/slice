@@ -55,6 +55,9 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+[profile.release.package.slice-cloud]
+opt-level = "z"
+
 [profile.bench]
 opt-level = 3
 lto = false

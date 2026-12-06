@@ -401,8 +401,14 @@ pub fn main(args: &[String]) -> i32 {
     }
 
     let res: Result<(), CloudError> = match subcmd {
-        "signup" | "login" | "logout" | "whoami" | "deploy" | "fn" | "mcp" | "keys" => {
-            // Reject unknown flags consistently even for subcommands arriving in Wave 2/3.
+        "signup" => crate::auth::cmd_login_or_signup(&rest[1..], &flags, &mode, true),
+        "login" => crate::auth::cmd_login_or_signup(&rest[1..], &flags, &mode, false),
+        "logout" => crate::auth::cmd_logout(&rest[1..], &flags, &mode),
+        "whoami" => crate::auth::cmd_whoami(&rest[1..], &flags, &mode),
+        "deploy" => crate::deploy::cmd_deploy(&rest[1..], &flags, &mode),
+        "fn" => crate::deploy::cmd_fn(&rest[1..], &flags, &mode),
+        "mcp" | "keys" => {
+            // Reject unknown flags consistently even for subcommands arriving in Wave 3.
             for arg in &rest[1..] {
                 if arg.starts_with('-') {
                     return {

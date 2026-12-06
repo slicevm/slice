@@ -1,0 +1,732 @@
+//! Strict `[cloud*]` section parser for `slice.toml` (`CloudManifest`) (#273).
+//!
+//! Runtime commands (`slice run`, `serve`, `pack`, `test`) keep ignoring `[cloud*]` sections
+//! in `slice-sandbox`. Cloud commands parse `[cloud*]` strictly here: unknown keys, duplicate
+//! tables/keys, wrong types, and out-of-range values fail with `file:line` diagnostics and exit 7.
+
+use crate::cli::CloudError;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+/// Declarative Slice Cloud configuration parsed from `[cloud*]` sections in `slice.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudManifest {
+    pub account: Option<String>,
+    pub functions: BTreeMap<String, CloudFunctionConfig>,
+    pub mcp_servers: BTreeMap<String, CloudMcpServerConfig>,
+}
+
+/// `[cloud.functions.<name>]` entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudFunctionConfig {
+    pub entry: String,
+    pub description: Option<String>,
+    pub memory_kb: usize,
+    pub fuel: u64,
+    pub timeout_ms: u64,
+    pub max_in_flight: u32,
+    pub allow_net: Vec<String>,
+    pub log_inputs: bool,
+    pub smoke_input: Option<String>,
+}
+
+impl Default for CloudFunctionConfig {
+    fn default() -> Self {
+        Self {
+            entry: String::new(),
+            description: None,
+            memory_kb: 16_384,
+            fuel: 25_000_000,
+            timeout_ms: 5_000,
+            max_in_flight: 2,
+            allow_net: Vec::new(),
+            log_inputs: false,
+            smoke_input: None,
+        }
+    }
+}
+
+/// `[cloud.mcp.<name>]` entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudMcpServerConfig {
+    pub description: Option<String>,
+    pub code_mode: bool,
+    pub run_code: bool,
+    pub daily_run_cap: u64,
+    pub log_inputs: bool,
+    pub tools: BTreeMap<String, CloudMcpToolConfig>,
+}
+
+impl Default for CloudMcpServerConfig {
+    fn default() -> Self {
+        Self {
+            description: None,
+            code_mode: false,
+            run_code: false,
+            daily_run_cap: 5_000,
+            log_inputs: false,
+            tools: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[cloud.mcp.<server>.tools.<tool>]` entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudMcpToolConfig {
+    pub function: String,
+    pub description: Option<String>,
+    pub version: Option<u64>,
+    pub read_only: bool,
+    pub destructive: bool,
+    pub rate_per_min: Option<u32>,
+}
+
+impl CloudMcpToolConfig {
+    fn default_for(tool_name: &str) -> Self {
+        Self {
+            function: tool_name.to_string(),
+            description: None,
+            version: None,
+            read_only: false,
+            destructive: false,
+            rate_per_min: None,
+        }
+    }
+}
+
+impl CloudManifest {
+    /// Loads and strictly parses `[cloud*]` sections from `path` (typically `slice.toml`).
+    pub fn from_file(path: &Path) -> Result<Self, CloudError> {
+        let src = fs::read_to_string(path).map_err(|e| {
+            CloudError::validation(format!("failed to read '{}': {}", path.display(), e))
+        })?;
+        let label = path.display().to_string();
+        Self::parse_str(&src, &label)
+    }
+
+    /// Strictly parses `[cloud*]` sections from a TOML string, ignoring non-cloud sections.
+    pub fn parse_str(src: &str, file_label: &str) -> Result<Self, CloudError> {
+        let mut manifest = CloudManifest::default();
+        let mut active_section: Option<CloudSection> = None;
+        let mut seen_sections: BTreeSet<String> = BTreeSet::new();
+        let mut seen_keys: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut current_section_key = String::new();
+
+        let lines: Vec<&str> = src.lines().collect();
+        let mut idx = 0usize;
+
+        while idx < lines.len() {
+            let line_no = idx + 1;
+            let raw = strip_inline_comment(lines[idx]).trim();
+            idx += 1;
+
+            if raw.is_empty() {
+                continue;
+            }
+
+            // Table header `[...]`
+            if raw.starts_with('[') && !raw.starts_with("[[") && raw.ends_with(']') {
+                let inner = raw[1..raw.len() - 1].trim();
+                let segs = parse_table_segments(inner, file_label, line_no)?;
+                if segs.first().map(String::as_str) != Some("cloud") {
+                    active_section = None;
+                    current_section_key.clear();
+                    continue;
+                }
+
+                let canonical = segs.join(".");
+                if !seen_sections.insert(canonical.clone()) {
+                    return Err(CloudError::validation(format!(
+                        "{}:{}: duplicate table '[{}]'",
+                        file_label, line_no, inner
+                    )));
+                }
+                current_section_key = canonical;
+
+                active_section = Some(match segs.len() {
+                    1 => CloudSection::Root,
+                    3 if segs[1] == "functions" => {
+                        validate_slug_name(&segs[2], "function", file_label, line_no)?;
+                        manifest.functions.entry(segs[2].clone()).or_default();
+                        CloudSection::Function(segs[2].clone())
+                    }
+                    3 if segs[1] == "mcp" => {
+                        validate_server_name(&segs[2], file_label, line_no)?;
+                        manifest.mcp_servers.entry(segs[2].clone()).or_default();
+                        CloudSection::McpServer(segs[2].clone())
+                    }
+                    5 if segs[1] == "mcp" && segs[3] == "tools" => {
+                        validate_server_name(&segs[2], file_label, line_no)?;
+                        validate_slug_name(&segs[4], "tool", file_label, line_no)?;
+                        let srv = manifest.mcp_servers.entry(segs[2].clone()).or_default();
+                        srv.tools
+                            .entry(segs[4].clone())
+                            .or_insert_with(|| CloudMcpToolConfig::default_for(&segs[4]));
+                        CloudSection::McpTool(segs[2].clone(), segs[4].clone())
+                    }
+                    _ => {
+                        return Err(CloudError::validation(format!(
+                            "{}:{}: unsupported cloud table '[{}]'",
+                            file_label, line_no, inner
+                        )));
+                    }
+                });
+                continue;
+            }
+
+            let Some(section) = active_section.as_ref() else {
+                continue;
+            };
+
+            // Join multi-line array assignments
+            let mut joined = raw.to_string();
+            let mut depth = bracket_delta_outside_quotes(&joined);
+            while depth > 0 && idx < lines.len() {
+                let next_clean = strip_inline_comment(lines[idx]).trim();
+                idx += 1;
+                if !next_clean.is_empty() {
+                    joined.push(' ');
+                    joined.push_str(next_clean);
+                    depth += bracket_delta_outside_quotes(next_clean);
+                }
+            }
+            if depth != 0 {
+                return Err(CloudError::validation(format!(
+                    "{}:{}: unclosed '[' in array literal",
+                    file_label, line_no
+                )));
+            }
+
+            let Some((raw_key, raw_val)) = joined.split_once('=') else {
+                return Err(CloudError::validation(format!(
+                    "{}:{}: expected 'key = value' inside '[{}]'",
+                    file_label, line_no, current_section_key
+                )));
+            };
+            let key = raw_key.trim();
+            let val = raw_val.trim();
+
+            if !seen_keys.insert((current_section_key.clone(), key.to_string())) {
+                return Err(CloudError::validation(format!(
+                    "{}:{}: duplicate key '{}' in '[{}]'",
+                    file_label, line_no, key, current_section_key
+                )));
+            }
+
+            match section {
+                CloudSection::Root => match key {
+                    "account" => {
+                        let s = parse_string(val, file_label, line_no)?;
+                        if s.is_empty() {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: 'account' must not be empty",
+                                file_label, line_no
+                            )));
+                        }
+                        manifest.account = Some(s);
+                    }
+                    _ => {
+                        return Err(CloudError::validation(format!(
+                            "{}:{}: unknown key '{}' in [cloud]",
+                            file_label, line_no, key
+                        )));
+                    }
+                },
+                CloudSection::Function(fn_name) => {
+                    let f = manifest.functions.get_mut(fn_name).unwrap();
+                    match key {
+                        "entry" => f.entry = parse_string(val, file_label, line_no)?,
+                        "description" => {
+                            f.description = Some(parse_string(val, file_label, line_no)?)
+                        }
+                        "memory_kb" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if !(64..=1_048_576).contains(&n) {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'memory_kb' ({}) out of range (64..=1048576)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            f.memory_kb = n as usize;
+                        }
+                        "fuel" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if !(1_000..=10_000_000_000).contains(&n) {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'fuel' ({}) out of range (1000..=10000000000)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            f.fuel = n;
+                        }
+                        "timeout_ms" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if !(50..=300_000).contains(&n) {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'timeout_ms' ({}) out of range (50..=300000)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            f.timeout_ms = n;
+                        }
+                        "max_in_flight" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if !(1..=1024).contains(&n) {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'max_in_flight' ({}) out of range (1..=1024)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            f.max_in_flight = n as u32;
+                        }
+                        "allow_net" => {
+                            f.allow_net = parse_string_array(val, file_label, line_no)?;
+                        }
+                        "log_inputs" => f.log_inputs = parse_bool(val, file_label, line_no)?,
+                        "smoke_input" => {
+                            f.smoke_input = Some(parse_string(val, file_label, line_no)?)
+                        }
+                        _ => {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: unknown key '{}' in [cloud.functions.{}]",
+                                file_label, line_no, key, fn_name
+                            )));
+                        }
+                    }
+                }
+                CloudSection::McpServer(srv_name) => {
+                    let s = manifest.mcp_servers.get_mut(srv_name).unwrap();
+                    match key {
+                        "description" => {
+                            s.description = Some(parse_string(val, file_label, line_no)?)
+                        }
+                        "code_mode" => s.code_mode = parse_bool(val, file_label, line_no)?,
+                        "run_code" => s.run_code = parse_bool(val, file_label, line_no)?,
+                        "daily_run_cap" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if n == 0 || n > 100_000_000 {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'daily_run_cap' ({}) out of range (1..=100000000)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            s.daily_run_cap = n;
+                        }
+                        "log_inputs" => s.log_inputs = parse_bool(val, file_label, line_no)?,
+                        _ => {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: unknown key '{}' in [cloud.mcp.{}]",
+                                file_label, line_no, key, srv_name
+                            )));
+                        }
+                    }
+                }
+                CloudSection::McpTool(srv_name, tool_name) => {
+                    let t = manifest
+                        .mcp_servers
+                        .get_mut(srv_name)
+                        .unwrap()
+                        .tools
+                        .get_mut(tool_name)
+                        .unwrap();
+                    match key {
+                        "function" => {
+                            let fn_ref = parse_string(val, file_label, line_no)?;
+                            validate_slug_name(&fn_ref, "function", file_label, line_no)?;
+                            t.function = fn_ref;
+                        }
+                        "description" => {
+                            t.description = Some(parse_string(val, file_label, line_no)?)
+                        }
+                        "version" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if n == 0 {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'version' must be >= 1",
+                                    file_label, line_no
+                                )));
+                            }
+                            t.version = Some(n);
+                        }
+                        "read_only" => t.read_only = parse_bool(val, file_label, line_no)?,
+                        "destructive" => t.destructive = parse_bool(val, file_label, line_no)?,
+                        "rate_per_min" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if !(1..=100_000).contains(&n) {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'rate_per_min' ({}) out of range (1..=100000)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            t.rate_per_min = Some(n as u32);
+                        }
+                        _ => {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: unknown key '{}' in [cloud.mcp.{}.tools.{}]",
+                                file_label, line_no, key, srv_name, tool_name
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cross-field validation: every function must specify a non-empty `entry`.
+        for (name, f) in &manifest.functions {
+            if f.entry.trim().is_empty() {
+                return Err(CloudError::validation(format!(
+                    "{}: [cloud.functions.{}] is missing required key 'entry'",
+                    file_label, name
+                )));
+            }
+        }
+
+        Ok(manifest)
+    }
+
+    /// Serializes this manifest into the canonical JSON spec consumed by `/v1/manage/plan`
+    /// and `/v1/manage/apply` (#275, #276).
+    pub fn to_spec(&self, bundle_digests: &BTreeMap<String, String>) -> serde_json::Value {
+        let mut fns_map = serde_json::Map::new();
+        for (name, f) in &self.functions {
+            let mut obj = serde_json::Map::new();
+            if let Some(digest) = bundle_digests.get(name) {
+                obj.insert("bundleDigest".to_string(), json!(digest));
+            }
+            if let Some(desc) = &f.description {
+                obj.insert("description".to_string(), json!(desc));
+            }
+            obj.insert(
+                "settings".to_string(),
+                json!({
+                    "memoryKb": f.memory_kb,
+                    "fuel": f.fuel,
+                    "timeoutMs": f.timeout_ms,
+                    "maxInFlight": f.max_in_flight,
+                    "allowNet": f.allow_net,
+                    "logInputs": f.log_inputs,
+                }),
+            );
+            fns_map.insert(name.clone(), serde_json::Value::Object(obj));
+        }
+
+        let mut mcp_map = serde_json::Map::new();
+        for (srv_name, s) in &self.mcp_servers {
+            let mut tools_map = serde_json::Map::new();
+            for (tool_name, t) in &s.tools {
+                let mut t_obj = serde_json::Map::new();
+                t_obj.insert("function".to_string(), json!(t.function));
+                if let Some(desc) = &t.description {
+                    t_obj.insert("description".to_string(), json!(desc));
+                }
+                if let Some(v) = t.version {
+                    t_obj.insert("version".to_string(), json!(v));
+                }
+                t_obj.insert("readOnly".to_string(), json!(t.read_only));
+                t_obj.insert("destructive".to_string(), json!(t.destructive));
+                if let Some(rpm) = t.rate_per_min {
+                    t_obj.insert("ratePerMin".to_string(), json!(rpm));
+                }
+                tools_map.insert(tool_name.clone(), serde_json::Value::Object(t_obj));
+            }
+
+            let mut s_obj = serde_json::Map::new();
+            if let Some(desc) = &s.description {
+                s_obj.insert("description".to_string(), json!(desc));
+            }
+            s_obj.insert("codeMode".to_string(), json!(s.code_mode));
+            s_obj.insert("runCode".to_string(), json!(s.run_code));
+            s_obj.insert("dailyRunCap".to_string(), json!(s.daily_run_cap));
+            s_obj.insert("logInputs".to_string(), json!(s.log_inputs));
+            s_obj.insert("tools".to_string(), serde_json::Value::Object(tools_map));
+            mcp_map.insert(srv_name.clone(), serde_json::Value::Object(s_obj));
+        }
+
+        json!({
+            "account": self.account,
+            "functions": fns_map,
+            "mcpServers": mcp_map,
+        })
+    }
+}
+
+enum CloudSection {
+    Root,
+    Function(String),
+    McpServer(String),
+    McpTool(String, String),
+}
+
+fn validate_slug_name(
+    name: &str,
+    kind: &str,
+    file_label: &str,
+    line_no: usize,
+) -> Result<(), CloudError> {
+    let bytes = name.as_bytes();
+    let ok = !bytes.is_empty()
+        && bytes.len() <= 63
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if !ok {
+        return Err(CloudError::validation(format!(
+            "{}:{}: invalid {} name '{}' (must match ^[a-z][a-z0-9_-]{{0,62}}$)",
+            file_label, line_no, kind, name
+        )));
+    }
+    Ok(())
+}
+
+fn validate_server_name(name: &str, file_label: &str, line_no: usize) -> Result<(), CloudError> {
+    let ok =
+        !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| (0x20..=0x7e).contains(&b));
+    if !ok {
+        return Err(CloudError::validation(format!(
+            "{}:{}: invalid MCP server name '{}' (must be 1-64 printable ASCII characters)",
+            file_label, line_no, name
+        )));
+    }
+    Ok(())
+}
+
+/// Parses dotted TOML table segments with support for quoted segments like `cloud.mcp."Support desk"`.
+fn parse_table_segments(
+    inner: &str,
+    file_label: &str,
+    line_no: usize,
+) -> Result<Vec<String>, CloudError> {
+    let mut segs = Vec::new();
+    let chars: Vec<char> = inner.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        if chars[i] == '"' || chars[i] == '\'' {
+            let quote = chars[i];
+            i += 1;
+            let mut s = String::new();
+            let mut closed = false;
+            while i < chars.len() {
+                if quote == '"' && chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 1;
+                    s.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                if chars[i] == quote {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                s.push(chars[i]);
+                i += 1;
+            }
+            if !closed {
+                return Err(CloudError::validation(format!(
+                    "{}:{}: unclosed quote in table header '[{}]'",
+                    file_label, line_no, inner
+                )));
+            }
+            segs.push(s);
+        } else {
+            let start = i;
+            while i < chars.len() && chars[i] != '.' && !chars[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let seg: String = chars[start..i].iter().collect();
+            if seg.is_empty() {
+                return Err(CloudError::validation(format!(
+                    "{}:{}: empty segment in table header '[{}]'",
+                    file_label, line_no, inner
+                )));
+            }
+            segs.push(seg);
+        }
+
+        while i < chars.len() && chars[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < chars.len() {
+            if chars[i] == '.' {
+                i += 1;
+            } else {
+                return Err(CloudError::validation(format!(
+                    "{}:{}: unexpected character '{}' in table header '[{}]'",
+                    file_label, line_no, chars[i], inner
+                )));
+            }
+        }
+    }
+    Ok(segs)
+}
+
+fn strip_inline_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape = false;
+    for (idx, ch) in line.char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escape = true;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+        } else if !in_double && ch == '\'' {
+            in_single = !in_single;
+        } else if !in_single && !in_double && ch == '#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn bracket_delta_outside_quotes(line: &str) -> i32 {
+    let mut delta = 0i32;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape = false;
+    for ch in line.chars() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escape = true;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+        } else if !in_double && ch == '\'' {
+            in_single = !in_single;
+        } else if !in_single && !in_double {
+            if ch == '[' {
+                delta += 1;
+            } else if ch == ']' {
+                delta -= 1;
+            }
+        }
+    }
+    delta
+}
+
+fn parse_string(val: &str, file_label: &str, line_no: usize) -> Result<String, CloudError> {
+    if let Some(inner) = val.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some(other) => out.push(other),
+                    None => break,
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return Ok(out);
+    }
+    if let Some(inner) = val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        return Ok(inner.to_string());
+    }
+    Err(CloudError::validation(format!(
+        "{}:{}: expected quoted string, got '{}'",
+        file_label, line_no, val
+    )))
+}
+
+fn parse_bool(val: &str, file_label: &str, line_no: usize) -> Result<bool, CloudError> {
+    match val {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(CloudError::validation(format!(
+            "{}:{}: expected boolean ('true' or 'false'), got '{}'",
+            file_label, line_no, val
+        ))),
+    }
+}
+
+fn parse_u64(val: &str, file_label: &str, line_no: usize) -> Result<u64, CloudError> {
+    let cleaned: String = val.chars().filter(|&c| c != '_').collect();
+    cleaned.parse::<u64>().map_err(|_| {
+        CloudError::validation(format!(
+            "{}:{}: expected non-negative integer, got '{}'",
+            file_label, line_no, val
+        ))
+    })
+}
+
+fn parse_string_array(
+    val: &str,
+    file_label: &str,
+    line_no: usize,
+) -> Result<Vec<String>, CloudError> {
+    let Some(inner) = val.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return Err(CloudError::validation(format!(
+            "{}:{}: expected string array '[...]', got '{}'",
+            file_label, line_no, val
+        )));
+    };
+    let trimmed = inner.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape = false;
+    for ch in trimmed.chars() {
+        if escape {
+            cur.push(ch);
+            escape = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            cur.push(ch);
+            escape = true;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            cur.push(ch);
+        } else if !in_double && ch == '\'' {
+            in_single = !in_single;
+            cur.push(ch);
+        } else if !in_single && !in_double && ch == ',' {
+            let item = cur.trim();
+            if !item.is_empty() {
+                items.push(parse_string(item, file_label, line_no)?);
+            }
+            cur.clear();
+        } else {
+            cur.push(ch);
+        }
+    }
+    let last = cur.trim();
+    if !last.is_empty() {
+        items.push(parse_string(last, file_label, line_no)?);
+    }
+    Ok(items)
+}

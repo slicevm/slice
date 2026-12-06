@@ -539,3 +539,82 @@ pub(crate) fn format_sveltekit_package_json(project_name: &str) -> String {
 "#
     )
 }
+
+pub(crate) fn format_cloud_manifest_toml(project_name: &str) -> String {
+    format!(
+        r#"[package]
+name = "{project_name}"
+version = "0.1.0"
+entrypoint = "./src/sales_chart.ts"
+
+[limits]
+fuel = 50_000_000
+memory_mb = 64
+
+[cloud]
+# account = "acc_your_account_id"
+
+[cloud.functions.sales_chart]
+entry = "./src/sales_chart.ts"
+description = "Summarize quarterly sales totals by region"
+memory_kb = 65536
+fuel = 50_000_000
+timeout_ms = 5000
+smoke_input = '{{"region":"emea","amounts":[120,240,180]}}'
+
+[cloud.mcp.reports]
+description = "Hosted MCP server exposing sales reporting functions"
+code_mode = true
+
+[cloud.mcp.reports.tools.sales_chart]
+function = "sales_chart"
+description = "Return total and average sales for a region"
+"#
+    )
+}
+
+pub(crate) const CLOUD_SAMPLE_FUNCTION_TS: &str = r#"export interface SalesInput {
+    /** Target sales region code (e.g. "emea", "na", "apac"). */
+    region: string;
+    /** Line-item sales amounts in USD. */
+    amounts: number[];
+    /** Optional currency label override. */
+    currency?: string;
+}
+
+export interface SalesSummary {
+    region: string;
+    currency: string;
+    count: number;
+    total: number;
+    average: number;
+}
+
+export default function salesChart(input: SalesInput): SalesSummary {
+    const count = input.amounts.length;
+    const total = input.amounts.reduce((acc, n) => acc + n, 0);
+    const average = count > 0 ? total / count : 0;
+    return {
+        region: input.region,
+        currency: input.currency ?? "USD",
+        count,
+        total,
+        average,
+    };
+}
+"#;
+
+pub(crate) const CLOUD_SAMPLE_TEST_TS: &str = r#"import { describe, test, expect } from "slice:test";
+import salesChart from "../src/sales_chart.ts";
+
+describe("sales_chart cloud function", () => {
+    test("computes total and average for a region", () => {
+        const res = salesChart({ region: "emea", amounts: [120, 240, 180] });
+        expect(res.region).toBe("emea");
+        expect(res.currency).toBe("USD");
+        expect(res.count).toBe(3);
+        expect(res.total).toBe(540);
+        expect(res.average).toBe(180);
+    });
+});
+"#;

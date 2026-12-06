@@ -9,6 +9,10 @@ repository.workspace = true
 description = "Host-side Slice Cloud CLI control-plane client, credential store, and command family"
 
 [dependencies]
+slice-cas = { path = "../slice-cas" }
+slice-engine = { path = "../slice-engine" }
+slice-sandbox = { path = "../slice-sandbox" }
+oxc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rustls.workspace = true

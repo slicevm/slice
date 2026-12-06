@@ -2152,11 +2152,15 @@ name = "slice-cloud"
 version = "0.15.5"
 dependencies = [
  "memchr",
+ "oxc",
  "ring",
  "rustls",
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "slice-cas",
+ "slice-engine",
+ "slice-sandbox",
  "webpki-roots",
 ]
 

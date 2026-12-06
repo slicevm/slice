@@ -32,8 +32,9 @@ pub use archive::{
 };
 #[cfg(feature = "compiler")]
 pub use bundler::{
-    bundle_entrypoint_with_deps, compact_js_for_boa_bytecode, extract_slice_rc_key,
-    map_bundled_error_location, map_bundled_error_location_with_offset, map_bundled_stack_trace,
+    bundle_entrypoint_with_deps, bundle_function_entry_to_source, compact_js_for_boa_bytecode,
+    extract_slice_rc_key, is_contract_export_default_line, map_bundled_error_location,
+    map_bundled_error_location_with_offset, map_bundled_stack_trace,
     map_bundled_stack_trace_with_offset, resolve_project_entrypoint,
 };
 #[cfg(feature = "compiler")]
