@@ -152,6 +152,18 @@ impl HttpRequest {
         }
     }
 
+    pub fn delete(path_or_url: impl Into<String>) -> Self {
+        Self {
+            method: "DELETE".to_string(),
+            path_or_url: path_or_url.into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            content_type: None,
+            bearer_token: None,
+            idempotency_key: None,
+        }
+    }
+
     pub fn post_json(
         path_or_url: impl Into<String>,
         payload: &serde_json::Value,

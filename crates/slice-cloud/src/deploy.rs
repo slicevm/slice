@@ -73,7 +73,7 @@ pub fn verify_function_bundle_locally(
     Ok((bundled, digest_str, schema))
 }
 
-/// Entrypoint for `slice cloud deploy [name] [--dry-run] [--manifest path] [--yes] [--json]`.
+/// Entrypoint for `slice cloud deploy [name] [--dry-run] [--prune] [--manifest path] [--yes] [--json]`.
 pub fn cmd_deploy(
     args: &[String],
     global: &GlobalCloudFlags,
@@ -81,12 +81,15 @@ pub fn cmd_deploy(
 ) -> Result<(), CloudError> {
     let mut only_fn: Option<String> = None;
     let mut dry_run = false;
+    let mut prune = false;
     let mut manifest_path = PathBuf::from("slice.toml");
 
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--dry-run" {
             dry_run = true;
+        } else if args[i] == "--prune" {
+            prune = true;
         } else if let Some(m) = parse_flag_value(args, &mut i, "--manifest")? {
             manifest_path = PathBuf::from(m);
         } else if args[i].starts_with('-') {
@@ -108,6 +111,8 @@ pub fn cmd_deploy(
     let manifest = CloudManifest::from_file(&manifest_path)?;
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
 
+    let use_plan_apply = only_fn.is_none() && (!manifest.mcp_servers.is_empty() || prune);
+
     let targets: Vec<(String, CloudFunctionConfig)> = match &only_fn {
         Some(name) => {
             let cfg = manifest.functions.get(name).cloned().ok_or_else(|| {
@@ -126,7 +131,7 @@ pub fn cmd_deploy(
             .collect(),
     };
 
-    if targets.is_empty() {
+    if targets.is_empty() && !use_plan_apply {
         return Err(CloudError::validation(format!(
             "no [cloud.functions.*] declared in '{}'",
             manifest_path.display()
@@ -163,6 +168,12 @@ pub fn cmd_deploy(
                 ),
             ));
         }
+    }
+
+    if use_plan_apply {
+        return run_declarative_plan_apply(
+            &client, &store, &mut auth, &manifest, &prepared, dry_run, prune, mode,
+        );
     }
 
     let mut deployed_reports = Vec::new();
@@ -330,22 +341,14 @@ pub fn cmd_fn(
             if rest.iter().any(|a| a == "--local") {
                 crate::function::cmd_fn_invoke_local(rest, mode)
             } else {
-                Err(CloudError::new(
-                    "not_implemented",
-                    "remote 'slice cloud fn invoke' lands in Wave 3 (#278); pass --local to run locally",
-                    ExitCode::Unexpected,
-                ))
+                cmd_fn_invoke_remote(rest, global, mode)
             }
         }
         "list" => cmd_fn_list(rest, global, mode),
         "show" => cmd_fn_show(rest, global, mode),
         "versions" => cmd_fn_versions(rest, global, mode),
         "rollback" => cmd_fn_rollback(rest, global, mode),
-        "runs" => Err(CloudError::new(
-            "not_implemented",
-            "'slice cloud fn runs' lands in Wave 3 (#278)",
-            ExitCode::Unexpected,
-        )),
+        "runs" => cmd_fn_runs(rest, global, mode),
         other => Err(CloudError::usage(format!(
             "unknown 'slice cloud fn' subcommand '{}'",
             other
@@ -538,4 +541,297 @@ fn short_digest(digest_str: &str) -> String {
     } else {
         digest_str.to_string()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_declarative_plan_apply(
+    client: &CloudHttpClient,
+    store: &crate::credentials::CredentialStore,
+    auth: &mut crate::credentials::ResolvedAuth,
+    manifest: &CloudManifest,
+    prepared: &[(String, CloudFunctionConfig, String, String, Option<Value>)],
+    dry_run: bool,
+    prune: bool,
+    mode: &OutputMode,
+) -> Result<(), CloudError> {
+    let mut digests = std::collections::BTreeMap::new();
+    for (name, _, bundled, digest_str, _) in prepared {
+        digests.insert(name.clone(), digest_str.clone());
+        if !dry_run {
+            let upload_req = HttpRequest::post_bytes(
+                "/v1/manage/bundles",
+                "application/javascript",
+                bundled.as_bytes().to_vec(),
+            )
+            .with_header("Slice-Bundle-Digest", digest_str);
+            let _ = send_authenticated(client, store, auth, &upload_req)?;
+        }
+    }
+
+    let spec = manifest.to_spec(&digests);
+    let plan_req = HttpRequest::post_json(
+        "/v1/manage/plan",
+        &json!({
+            "spec": spec,
+            "prune": prune,
+        }),
+    )?;
+    let plan_resp = send_authenticated(client, store, auth, &plan_req)?;
+    let plan: Value = plan_resp.json()?;
+
+    let plan_hash = plan["planHash"].as_str().unwrap_or("").to_string();
+    let empty_vec = Vec::new();
+    let changes = plan["changes"].as_array().unwrap_or(&empty_vec);
+    let has_mutations = changes
+        .iter()
+        .any(|c| c["action"].as_str().unwrap_or("noop") != "noop");
+    let has_destructive = changes
+        .iter()
+        .any(|c| c["destructive"].as_bool().unwrap_or(false));
+
+    if !mode.json {
+        print!("{}", crate::mcp::render_plan_ascii(&plan));
+    }
+
+    if dry_run || !has_mutations {
+        if mode.json {
+            mode.write_json(&json!({
+                "dryRun": dry_run,
+                "applied": false,
+                "plan": plan,
+            }))?;
+        }
+        return Ok(());
+    }
+
+    if has_destructive
+        && !mode.check_destructive_confirmation("apply destructive Slice Cloud deploy plan")?
+    {
+        eprint!("Plan contains destructive changes. Apply anyway? [y/N]: ");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        if !matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            return Err(CloudError::usage("deploy cancelled"));
+        }
+    }
+
+    let apply_req = HttpRequest::post_json(
+        "/v1/manage/apply",
+        &json!({
+            "spec": spec,
+            "planHash": plan_hash,
+            "prune": prune,
+        }),
+    )?
+    .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
+    let apply_resp = send_authenticated(client, store, auth, &apply_req)?;
+    let applied: Value = apply_resp.json()?;
+
+    if mode.json {
+        mode.write_json(&json!({
+            "dryRun": false,
+            "applied": true,
+            "plan": plan,
+            "result": applied,
+        }))?;
+    } else {
+        println!("Deploy plan applied successfully.");
+    }
+    Ok(())
+}
+
+/// Entrypoint for remote `slice cloud fn invoke <name> [--input json | --input-file f] [--version N]` (#278).
+fn cmd_fn_invoke_remote(
+    args: &[String],
+    global: &GlobalCloudFlags,
+    mode: &OutputMode,
+) -> Result<(), CloudError> {
+    let mut fn_name: Option<String> = None;
+    let mut input_json: Option<String> = None;
+    let mut input_file: Option<PathBuf> = None;
+    let mut version: Option<u64> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(inp) = parse_flag_value(args, &mut i, "--input")? {
+            input_json = Some(inp);
+        } else if let Some(f) = parse_flag_value(args, &mut i, "--input-file")? {
+            input_file = Some(PathBuf::from(f));
+        } else if let Some(v) = parse_flag_value(args, &mut i, "--version")? {
+            let parsed = v
+                .parse::<u64>()
+                .map_err(|_| CloudError::usage(format!("invalid --version '{}'", v)))?;
+            version = Some(parsed);
+        } else if args[i].starts_with('-') {
+            return Err(CloudError::usage(format!(
+                "unknown flag '{}' for 'slice cloud fn invoke'",
+                args[i]
+            )));
+        } else if fn_name.is_none() {
+            fn_name = Some(args[i].clone());
+        } else {
+            return Err(CloudError::usage(format!(
+                "unexpected positional argument '{}' for 'slice cloud fn invoke'",
+                args[i]
+            )));
+        }
+        i += 1;
+    }
+
+    let fn_name = fn_name.ok_or_else(|| {
+        CloudError::usage(
+            "usage: slice cloud fn invoke <name> [--input json | --input-file f] [--version N]",
+        )
+    })?;
+
+    if input_json.is_some() && input_file.is_some() {
+        return Err(CloudError::usage(
+            "pass either --input or --input-file, not both",
+        ));
+    }
+
+    let raw_input = if let Some(p) = input_file {
+        fs::read_to_string(&p).map_err(|e| {
+            CloudError::validation(format!(
+                "failed to read --input-file '{}': {}",
+                p.display(),
+                e
+            ))
+        })?
+    } else {
+        input_json.unwrap_or_else(|| "{}".to_string())
+    };
+    let parsed_input: Value = serde_json::from_str(&raw_input)
+        .map_err(|e| CloudError::validation(format!("invalid --input JSON: {}", e)))?;
+
+    let mut payload = serde_json::Map::new();
+    payload.insert("input".to_string(), parsed_input);
+    if let Some(v) = version {
+        payload.insert("version".to_string(), json!(v));
+    }
+
+    let (client, store, mut auth) = resolve_authenticated_client(global.profile.as_deref())?;
+    let req = HttpRequest::post_json(
+        format!("/v1/functions/{}/invoke", fn_name),
+        &Value::Object(payload),
+    )?;
+    let resp = send_authenticated(&client, &store, &mut auth, &req)?;
+    let val: Value = resp.json()?;
+
+    let ok = val["ok"].as_bool().unwrap_or(true);
+    if mode.json {
+        mode.write_json(&val)?;
+        if !ok {
+            return Err(CloudError::new(
+                "function_run_failed",
+                val["error"]
+                    .as_str()
+                    .unwrap_or("cloud function invocation failed"),
+                ExitCode::Unexpected,
+            ));
+        }
+        return Ok(());
+    }
+
+    if let Some(logs) = val["logs"].as_array() {
+        for l in logs {
+            if let Some(s) = l.as_str() {
+                eprintln!("[log] {}", s);
+            }
+        }
+    }
+    let run_id = val["runId"].as_str().unwrap_or("-");
+    let dur_ms = val["durationMs"].as_f64().unwrap_or(0.0);
+    if !ok {
+        let msg = val["error"]
+            .as_str()
+            .unwrap_or("cloud function invocation failed");
+        eprintln!("run={} duration={:.2}ms", run_id, dur_ms);
+        return Err(CloudError::new(
+            "function_run_failed",
+            msg,
+            ExitCode::Unexpected,
+        ));
+    }
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&val["result"]).unwrap_or_else(|_| "null".to_string())
+    );
+    eprintln!("run={} duration={:.2}ms", run_id, dur_ms);
+    Ok(())
+}
+
+/// Entrypoint for `slice cloud fn runs <name> [--limit N] [--json]` (#278).
+fn cmd_fn_runs(
+    args: &[String],
+    global: &GlobalCloudFlags,
+    mode: &OutputMode,
+) -> Result<(), CloudError> {
+    let mut fn_name: Option<String> = None;
+    let mut limit: Option<u64> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(l) = parse_flag_value(args, &mut i, "--limit")? {
+            let parsed = l
+                .parse::<u64>()
+                .map_err(|_| CloudError::usage(format!("invalid --limit '{}'", l)))?;
+            limit = Some(parsed);
+        } else if args[i].starts_with('-') {
+            return Err(CloudError::usage(format!(
+                "unknown flag '{}' for 'slice cloud fn runs'",
+                args[i]
+            )));
+        } else if fn_name.is_none() {
+            fn_name = Some(args[i].clone());
+        } else {
+            return Err(CloudError::usage(format!(
+                "unexpected positional argument '{}' for 'slice cloud fn runs'",
+                args[i]
+            )));
+        }
+        i += 1;
+    }
+
+    let fn_name = fn_name.ok_or_else(|| {
+        CloudError::usage("usage: slice cloud fn runs <name> [--limit N] [--json]")
+    })?;
+
+    let path = match limit {
+        Some(n) => format!("/v1/functions/{}/runs?limit={}", fn_name, n),
+        None => format!("/v1/functions/{}/runs", fn_name),
+    };
+
+    let (client, store, mut auth) = resolve_authenticated_client(global.profile.as_deref())?;
+    let resp = send_authenticated(&client, &store, &mut auth, &HttpRequest::get(path))?;
+    let val: Value = resp.json()?;
+
+    if mode.json {
+        mode.write_json(&val)?;
+        return Ok(());
+    }
+
+    let runs = val["runs"]
+        .as_array()
+        .or_else(|| val.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if runs.is_empty() {
+        println!("No runs recorded for '{}'.", fn_name);
+        return Ok(());
+    }
+    for r in &runs {
+        let id = r["runId"]
+            .as_str()
+            .or_else(|| r["id"].as_str())
+            .unwrap_or("-");
+        let status = r["status"].as_str().unwrap_or("-");
+        let ver = r["version"].as_u64().unwrap_or(0);
+        let dur = r["durationMs"].as_f64().unwrap_or(0.0);
+        let created = r["createdAt"].as_str().unwrap_or("-");
+        println!("{}  v{}  {}  {:.2}ms  {}", id, ver, status, dur, created);
+    }
+    Ok(())
 }

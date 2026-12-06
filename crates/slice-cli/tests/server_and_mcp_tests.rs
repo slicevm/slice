@@ -2605,3 +2605,137 @@ fn test_v0154_wave2_cli_run_pre_violation_stdout_and_help_6_vector() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[cfg(feature = "cloud")]
+#[test]
+fn test_issue_277_mcp_functions_local_parity_schema_isolation_attenuation_and_watch() {
+    use crate::diagnostics::mcp::{cmd_mcp, handle_mcp_jsonrpc_line_full};
+    use crate::diagnostics::mcp_functions::LocalMcpFunctionsRegistry;
+    use slice_engine::SliceIsolate;
+    use slice_sandbox::CapabilityToken;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("slice_mcp_277_{}_{}", std::process::id(), nanos));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+
+    // Function that mutates globalThis to verify fresh-isolate isolation between calls.
+    std::fs::write(
+        dir.join("src").join("counter.ts"),
+        "export default function(input: { n: number }) {\n  (globalThis as any).__seen = ((globalThis as any).__seen || 0) + 1;\n  return { doubled: input.n * 2, seen: (globalThis as any).__seen };\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src").join("boom.ts"),
+        "export default function(_input: { flag: boolean }) { throw new Error('local-fn-boom'); }\n",
+    )
+    .unwrap();
+    let manifest_path = dir.join("slice.toml");
+    std::fs::write(
+        &manifest_path,
+        r#"
+[cloud.functions.counter]
+entry = "./src/counter.ts"
+description = "Double a number"
+fuel = 50_000_000
+
+[cloud.functions.boom]
+entry = "./src/boom.ts"
+description = "Throws an error"
+
+[cloud.mcp.reports]
+description = "Reports MCP"
+
+[cloud.mcp.reports.tools.double_it]
+function = "counter"
+description = "Doubles n"
+read_only = true
+
+[cloud.mcp.reports.tools.explode]
+function = "boom"
+destructive = true
+"#,
+    )
+    .unwrap();
+
+    let reg = LocalMcpFunctionsRegistry::load(&manifest_path, Some("reports"), true, true)
+        .expect("load local mcp functions registry");
+    let mut iso = SliceIsolate::spawn(
+        "mcp-277-host",
+        277,
+        CapabilityToken::pure_compute(),
+        50_000_000,
+        64 * 1024 * 1024,
+    );
+
+    // 1. initialize advertises listChanged: true when watch=true.
+    let init_resp = handle_mcp_jsonrpc_line_full(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#,
+        &mut iso,
+        None,
+        Some(&reg),
+    )
+    .unwrap();
+    assert!(init_resp.contains(r#""listChanged":true"#));
+
+    // 2. tools/list with --functions-only exposes only server tools with annotations + inferred schema.
+    let list_resp = handle_mcp_jsonrpc_line_full(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+        &mut iso,
+        None,
+        Some(&reg),
+    )
+    .unwrap();
+    let list_val: serde_json::Value = serde_json::from_str(&list_resp).unwrap();
+    let tools = list_val["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    assert!(tools.iter().all(|t| t["name"] != "slice_eval_ts"));
+    let double_tool = tools.iter().find(|t| t["name"] == "double_it").unwrap();
+    assert_eq!(double_tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(
+        double_tool["inputSchema"]["properties"]["n"]["type"],
+        "number"
+    );
+
+    // 3. tools/call twice proves fresh-isolate isolation (`seen` is 1 both times).
+    let call_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"double_it","arguments":{"n":21}}}"#;
+    let r1 = handle_mcp_jsonrpc_line_full(call_req, &mut iso, None, Some(&reg)).unwrap();
+    let r2 = handle_mcp_jsonrpc_line_full(call_req, &mut iso, None, Some(&reg)).unwrap();
+    assert!(r1.contains(r#""isError":false"#) && r1.contains("42") && r1.contains(r#"\"seen\":1"#));
+    assert!(r2.contains(r#""isError":false"#) && r2.contains("42") && r2.contains(r#"\"seen\":1"#));
+
+    // 4. Schema violation returns isError: true before running.
+    let bad_schema = handle_mcp_jsonrpc_line_full(
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"double_it","arguments":{"n":"wrong"}}}"#,
+        &mut iso,
+        None,
+        Some(&reg),
+    )
+    .unwrap();
+    assert!(bad_schema.contains(r#""isError":true"#));
+    assert!(bad_schema.contains("Input schema validation failed"));
+
+    // 5. Thrown error returns isError: true with error text.
+    let err_resp = handle_mcp_jsonrpc_line_full(
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"explode","arguments":{"flag":true}}}"#,
+        &mut iso,
+        None,
+        Some(&reg),
+    )
+    .unwrap();
+    assert!(err_resp.contains(r#""isError":true"#));
+    assert!(err_resp.contains("local-fn-boom"));
+
+    // 6. `--smoke-test --functions` succeeds end-to-end.
+    cmd_mcp(&[
+        "--smoke-test".to_string(),
+        "--functions".to_string(),
+        "--manifest".to_string(),
+        manifest_path.display().to_string(),
+    ])
+    .expect("slice mcp --smoke-test --functions");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -18,6 +18,8 @@ pub mod credentials;
 pub mod deploy;
 pub mod function;
 pub mod http;
+pub mod keys;
 pub mod manifest;
+pub mod mcp;
 
 pub use cli::{CloudError, ExitCode, OutputMode, main};

@@ -38,6 +38,14 @@ We specifically welcome reports affecting any of Slice's **5 Isolation & Defense
 
 ---
 
+## Slice Cloud CLI (`slice cloud`) Security
+
+- **Local Credential Store**: OAuth tokens are written atomically to `$XDG_CONFIG_HOME/slice/credentials.json` (`~/.config/slice/credentials.json` on Linux/macOS with mode `0600` in a `0700` directory; `%APPDATA%\slice\credentials.json` on Windows). On Unix, `slice cloud` fails closed if the credentials file is readable by group or other (`mode & 0o077 != 0`). Tokens and `SLICE_API_KEY` values are redacted from all error messages and `SLICE_TRACE=cloud` logs.
+- **Never-Upload-Bytecode Rule**: `slice cloud deploy` compiles bundles locally only to verify syntax and run optional `smoke_input` checks. Compiled bytecode (`SLICEBC` / `SLICESNP`) is **never** uploaded to Slice Cloud -- only bundled JavaScript/TypeScript source text and its SHA-256 digest are transmitted.
+- **Leaked Tokens or API Keys**: If a `slice_live_...` API key or OAuth refresh token is exposed, immediately revoke it via `slice cloud keys revoke <name-or-id> --yes`, `slice cloud logout --all`, or the Slice Cloud console, and report any suspected compromise privately via GitHub Private Vulnerability Reporting below.
+
+---
+
 ## Reporting a Vulnerability
 
 **Please do NOT open a public GitHub issue for security vulnerabilities.**
