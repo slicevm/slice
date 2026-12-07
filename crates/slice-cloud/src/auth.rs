@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 const OAUTH_CLIENT_ID: &str = "slice-cli";
 const OAUTH_SCOPE: &str = "cli";
+const MAX_DEVICE_NAME_LEN: usize = 48;
 const LOOPBACK_ACCEPT_TIMEOUT: Duration = Duration::from_secs(300);
 const LOOPBACK_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const LOOPBACK_MAX_REQUEST_BYTES: usize = 4096;
@@ -179,6 +180,115 @@ pub fn pkce_s256_challenge(verifier: &str) -> String {
     base64url_encode(d.as_ref())
 }
 
+/// Sanitizes a device name to at most 48 printable ASCII characters (`0x20..=0x7E`),
+/// trimmed of leading and trailing whitespace.
+pub fn sanitize_device_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .bytes()
+        .filter(|&b| (0x20..=0x7e).contains(&b))
+        .map(|b| b as char)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let capped: String = trimmed.chars().take(MAX_DEVICE_NAME_LEN).collect();
+    let capped = capped.trim_end();
+    if capped.is_empty() {
+        None
+    } else {
+        Some(capped.to_string())
+    }
+}
+
+/// Reads the OS hostname with zero `unsafe` code and no extra crate dependencies.
+pub fn system_hostname() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        for path in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
+            if let Ok(raw) = std::fs::read_to_string(path)
+                && let Some(clean) = sanitize_device_name(&raw)
+            {
+                return Some(clean);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(val) = env::var("COMPUTERNAME")
+            && let Some(clean) = sanitize_device_name(&val)
+        {
+            return Some(clean);
+        }
+    }
+    for var in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(val) = env::var(var)
+            && let Some(clean) = sanitize_device_name(&val)
+        {
+            return Some(clean);
+        }
+    }
+    if let Ok(out) = Command::new("hostname").output()
+        && out.status.success()
+        && let Ok(s) = std::str::from_utf8(&out.stdout)
+        && let Some(clean) = sanitize_device_name(s)
+    {
+        return Some(clean);
+    }
+    None
+}
+
+/// Resolves the CLI `device_name` sent during OAuth sign-in:
+/// `--device-name` override -> `SLICE_DEVICE_NAME` env var -> OS hostname -> `"slice-cli"`.
+pub fn resolve_device_name(cli_override: Option<&str>) -> String {
+    if let Some(raw) = cli_override
+        && let Some(clean) = sanitize_device_name(raw)
+    {
+        return clean;
+    }
+    if let Ok(env_val) = env::var("SLICE_DEVICE_NAME")
+        && let Some(clean) = sanitize_device_name(&env_val)
+    {
+        return clean;
+    }
+    system_hostname().unwrap_or_else(|| "slice-cli".to_string())
+}
+
+/// Builds the RFC 8252 loopback authorization URL including PKCE S256 and `device_name`.
+pub fn build_loopback_authorize_url(
+    meta: &OAuthMetadata,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    is_signup: bool,
+    device_name: &str,
+) -> String {
+    let mut params = vec![
+        ("client_id", OAUTH_CLIENT_ID),
+        ("response_type", "code"),
+        ("redirect_uri", redirect_uri),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", state),
+        ("scope", OAUTH_SCOPE),
+        ("device_name", device_name),
+    ];
+    if is_signup {
+        params.push(("prompt", "signup"));
+    }
+    let sep = if meta.authorization_endpoint.contains('?') {
+        '&'
+    } else {
+        '?'
+    };
+    format!(
+        "{}{}{}",
+        meta.authorization_endpoint,
+        sep,
+        form_urlencode(&params)
+    )
+}
+
 /// Entrypoint for `slice cloud login` and `slice cloud signup`.
 pub fn cmd_login_or_signup(
     args: &[String],
@@ -189,8 +299,14 @@ pub fn cmd_login_or_signup(
     let mut use_device = false;
     let mut no_browser = false;
     let mut force = false;
+    let mut device_name_override: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
+        if let Some(dn) = parse_flag_value(args, &mut i, "--device-name")? {
+            device_name_override = Some(dn);
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "--device" => use_device = true,
             "--no-browser" => no_browser = true,
@@ -205,6 +321,8 @@ pub fn cmd_login_or_signup(
         }
         i += 1;
     }
+
+    let device_name = resolve_device_name(device_name_override.as_deref());
 
     let cfg = HttpClientConfig::from_env()?;
     let store = CredentialStore::open_default()?;
@@ -243,14 +361,15 @@ pub fn cmd_login_or_signup(
     let auto_device = !use_device && should_auto_use_device_flow();
 
     let tok = if use_device || auto_device {
-        run_device_flow(&client, &meta, Duration::from_secs(300))?
+        run_device_flow_with_device_name(&client, &meta, Duration::from_secs(300), &device_name)?
     } else {
-        match run_loopback_pkce_flow(
+        match run_loopback_pkce_flow_with_device_name(
             &client,
             &meta,
             is_signup,
             no_browser,
             LOOPBACK_ACCEPT_TIMEOUT,
+            &device_name,
         ) {
             Ok(t) => t,
             Err(e)
@@ -258,7 +377,12 @@ pub fn cmd_login_or_signup(
                     && meta.device_authorization_endpoint.is_some() =>
             {
                 eprintln!("Could not open browser; falling back to device code flow.");
-                run_device_flow(&client, &meta, Duration::from_secs(300))?
+                run_device_flow_with_device_name(
+                    &client,
+                    &meta,
+                    Duration::from_secs(300),
+                    &device_name,
+                )?
             }
             Err(e) => return Err(e),
         }
@@ -299,6 +423,7 @@ pub fn cmd_login_or_signup(
         refresh_expires_at: now.saturating_add(tok.refresh_expires_in.unwrap_or(90 * 86_400)),
         scopes,
         created_at: now,
+        device_name: Some(device_name.clone()),
     };
 
     let _lock = store.acquire_lock(Duration::from_secs(30))?;
@@ -324,13 +449,33 @@ pub fn cmd_login_or_signup(
     Ok(())
 }
 
-/// Runs RFC 8252 loopback + PKCE S256 login flow.
+/// Runs RFC 8252 loopback + PKCE S256 login flow with the resolved `device_name`.
 pub fn run_loopback_pkce_flow(
     client: &CloudHttpClient,
     meta: &OAuthMetadata,
     is_signup: bool,
     no_browser: bool,
     timeout: Duration,
+) -> Result<TokenResponse, CloudError> {
+    let device_name = resolve_device_name(None);
+    run_loopback_pkce_flow_with_device_name(
+        client,
+        meta,
+        is_signup,
+        no_browser,
+        timeout,
+        &device_name,
+    )
+}
+
+/// Runs RFC 8252 loopback + PKCE S256 login flow with an explicit `device_name`.
+pub fn run_loopback_pkce_flow_with_device_name(
+    client: &CloudHttpClient,
+    meta: &OAuthMetadata,
+    is_signup: bool,
+    no_browser: bool,
+    timeout: Duration,
+    device_name: &str,
 ) -> Result<TokenResponse, CloudError> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .or_else(|_| TcpListener::bind("[::1]:0"))
@@ -358,28 +503,14 @@ pub fn run_loopback_pkce_flow(
     let verifier = generate_random_base64url(32);
     let challenge = pkce_s256_challenge(&verifier);
 
-    let mut params = vec![
-        ("client_id", OAUTH_CLIENT_ID),
-        ("response_type", "code"),
-        ("redirect_uri", redirect_uri.as_str()),
-        ("code_challenge", challenge.as_str()),
-        ("code_challenge_method", "S256"),
-        ("state", state.as_str()),
-        ("scope", OAUTH_SCOPE),
-    ];
-    if is_signup {
-        params.push(("prompt", "signup"));
-    }
-    let sep = if meta.authorization_endpoint.contains('?') {
-        '&'
-    } else {
-        '?'
-    };
-    let auth_url = format!(
-        "{}{}{}",
-        meta.authorization_endpoint,
-        sep,
-        form_urlencode(&params)
+    let clean_device = sanitize_device_name(device_name).unwrap_or_else(|| "slice-cli".to_string());
+    let auth_url = build_loopback_authorize_url(
+        meta,
+        &redirect_uri,
+        &challenge,
+        &state,
+        is_signup,
+        &clean_device,
     );
 
     eprintln!("Open this URL to continue:\n  {}", auth_url);
@@ -532,11 +663,22 @@ pub fn wait_for_loopback_callback(
     }
 }
 
-/// Runs RFC 8628 Device Authorization Grant flow.
+/// Runs RFC 8628 Device Authorization Grant flow with the resolved `device_name`.
 pub fn run_device_flow(
     client: &CloudHttpClient,
     meta: &OAuthMetadata,
     max_wait: Duration,
+) -> Result<TokenResponse, CloudError> {
+    let device_name = resolve_device_name(None);
+    run_device_flow_with_device_name(client, meta, max_wait, &device_name)
+}
+
+/// Runs RFC 8628 Device Authorization Grant flow with an explicit `device_name`.
+pub fn run_device_flow_with_device_name(
+    client: &CloudHttpClient,
+    meta: &OAuthMetadata,
+    max_wait: Duration,
+    device_name: &str,
 ) -> Result<TokenResponse, CloudError> {
     let device_ep = meta
         .device_authorization_endpoint
@@ -549,7 +691,12 @@ pub fn run_device_flow(
             )
         })?;
 
-    let init_body = form_urlencode(&[("client_id", OAUTH_CLIENT_ID), ("scope", OAUTH_SCOPE)]);
+    let clean_device = sanitize_device_name(device_name).unwrap_or_else(|| "slice-cli".to_string());
+    let init_body = form_urlencode(&[
+        ("client_id", OAUTH_CLIENT_ID),
+        ("scope", OAUTH_SCOPE),
+        ("device_name", clean_device.as_str()),
+    ]);
     let init_resp = client.send(&HttpRequest::post_bytes(
         device_ep,
         "application/x-www-form-urlencoded",
@@ -741,8 +888,8 @@ pub fn cmd_whoami(
     )?;
     let me: serde_json::Value = resp.json()?;
 
-    let (profile_name, source, scopes, access_expires_at) = match &auth {
-        ResolvedAuth::ApiKey { .. } => (None, "SLICE_API_KEY", None, None),
+    let (profile_name, source, scopes, access_expires_at, stored_device_name) = match &auth {
+        ResolvedAuth::ApiKey { .. } => (None, "SLICE_API_KEY", None, None, None),
         ResolvedAuth::Profile {
             profile_name,
             creds,
@@ -751,8 +898,17 @@ pub fn cmd_whoami(
             "credentials",
             Some(creds.scopes.clone()),
             Some(creds.access_expires_at),
+            creds.device_name.clone(),
         ),
     };
+
+    let session_name = me["session"]["name"]
+        .as_str()
+        .or_else(|| me["session"]["deviceName"].as_str())
+        .or_else(|| me["sessionName"].as_str())
+        .or_else(|| me["deviceName"].as_str())
+        .map(str::to_string)
+        .or(stored_device_name);
 
     if mode.json {
         mode.write_json(&json!({
@@ -762,6 +918,7 @@ pub fn cmd_whoami(
             "limits": me["limits"],
             "scopes": scopes,
             "accessExpiresAt": access_expires_at,
+            "session": session_name,
         }))?;
     } else {
         let email = me["account"]["email"].as_str().unwrap_or("-");
@@ -774,6 +931,9 @@ pub fn cmd_whoami(
             "Profile    : {}",
             profile_name.as_deref().unwrap_or("(SLICE_API_KEY)")
         );
+        if let Some(sess) = &session_name {
+            println!("Session    : {}", sess);
+        }
         println!("Source     : {}", source);
     }
     Ok(())

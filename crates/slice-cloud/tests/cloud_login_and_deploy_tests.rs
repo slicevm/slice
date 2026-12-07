@@ -260,37 +260,65 @@ fn manifest_rejects_unknown_keys_duplicates_and_out_of_range_with_exit_7() {
 
 #[test]
 fn schema_parity_fixtures_match_expected_json_schema() {
-    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
-        .join("schema")
-        .join("parity_cases.json");
-    let raw = fs::read_to_string(&fixture_path).expect("read parity_cases.json");
-    let cases: Vec<Value> = serde_json::from_str(&raw).expect("parse parity_cases.json");
-    assert!(cases.len() >= 8);
+        .join("schema");
+    let mut files: Vec<PathBuf> = fs::read_dir(&fixture_dir)
+        .expect("read schema fixture dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    files.sort();
+    assert!(
+        files.len() >= 52,
+        "expected at least 52 canonical schema fixtures, found {}",
+        files.len()
+    );
 
-    for case in cases {
-        let name = case["name"].as_str().unwrap();
-        let source = case["source"].as_str().unwrap();
-        let expected = &case["expected"];
-        let actual = infer_input_schema_from_source(source)
-            .unwrap_or_else(|e| panic!("fixture '{}' failed: {}", name, e));
+    let mut failures = Vec::new();
+    for path in files {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let raw =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read fixture '{}': {}", name, e));
+        let case: Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("parse fixture '{}': {}", name, e));
+        let source = case["source"].as_str().expect("fixture source");
+        let expected = &case["schema"];
+        let actual = match infer_input_schema_from_source(source) {
+            Ok(v) => v,
+            Err(e) => {
+                failures.push(format!("{} (err): {}", name, e));
+                continue;
+            }
+        };
         if expected.is_null() {
-            assert!(
-                actual.is_none(),
-                "fixture '{}': expected None, got {:?}",
+            if actual.is_some() {
+                failures.push(format!(
+                    "{}: expected null, got {}",
+                    name,
+                    serde_json::to_string(&actual).unwrap()
+                ));
+            }
+        } else if actual.as_ref() != Some(expected) {
+            failures.push(format!(
+                "{}:\n  expected: {}\n  actual  : {}",
                 name,
-                actual
-            );
-        } else {
-            assert_eq!(
-                actual.as_ref(),
-                Some(expected),
-                "fixture '{}' schema mismatch",
-                name
-            );
+                serde_json::to_string(expected).unwrap(),
+                serde_json::to_string(&actual).unwrap()
+            ));
         }
     }
+    assert!(
+        failures.is_empty(),
+        "{} schema fixture(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -671,6 +699,7 @@ fn deploy_lifecycle_unchanged_skip_conflict_quota_dry_run_and_rollback() {
             refresh_expires_at: 9_999_999_999,
             scopes: vec!["cli".to_string()],
             created_at: 1,
+            device_name: None,
         },
     );
     store.save_credentials(&cf).expect("save creds");
@@ -784,6 +813,254 @@ fn deploy_lifecycle_unchanged_skip_conflict_quota_dry_run_and_rollback() {
         &mode_yes,
     )
     .expect("rollback with --yes");
+
+    unsafe {
+        std::env::remove_var("SLICE_CONFIG_DIR");
+        std::env::remove_var("SLICE_API_URL");
+        std::env::remove_var("SLICE_CLOUD_ALLOW_INSECURE_HTTP");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn issue_288_device_name_sent_on_both_oauth_flows_and_override_sanitized() {
+    use slice_cloud::auth::{
+        OAuthMetadata, build_loopback_authorize_url, resolve_device_name,
+        run_device_flow_with_device_name, sanitize_device_name,
+    };
+
+    // Sanitization: strips non-printable ASCII and clamps to 48 characters.
+    let long = format!("  my-host-\u{0007}\u{2603}-{}  ", "a".repeat(60));
+    let clean = sanitize_device_name(&long).expect("sanitized");
+    assert_eq!(clean.len(), 48);
+    assert!(clean.bytes().all(|b| (0x20..=0x7e).contains(&b)));
+    assert!(clean.starts_with("my-host--"));
+
+    // Override takes precedence over env/hostname.
+    assert_eq!(resolve_device_name(Some("ci-runner-01")), "ci-runner-01");
+
+    // 1. Loopback authorize URL includes device_name (both default and overridden).
+    let meta = OAuthMetadata {
+        authorization_endpoint: "https://api.slicevm.com/oauth/authorize".to_string(),
+        token_endpoint: "https://api.slicevm.com/oauth/token".to_string(),
+        device_authorization_endpoint: Some("https://api.slicevm.com/oauth/device".to_string()),
+        revocation_endpoint: None,
+    };
+    let url_default = build_loopback_authorize_url(
+        &meta,
+        "http://127.0.0.1:43210/callback",
+        "chal",
+        "st",
+        false,
+        &resolve_device_name(None),
+    );
+    assert!(
+        url_default.contains("device_name="),
+        "loopback URL missing device_name: {}",
+        url_default
+    );
+    let url_override = build_loopback_authorize_url(
+        &meta,
+        "http://127.0.0.1:43210/callback",
+        "chal",
+        "st",
+        true,
+        "custom-laptop-42",
+    );
+    assert!(
+        url_override.contains("device_name=custom-laptop-42"),
+        "loopback URL missing overridden device_name: {}",
+        url_override
+    );
+
+    // 2. Device authorization flow sends device_name in POST body (default & override).
+    let srv = MockHttpServer::start(|_method, path, body, _headers| match path {
+        "/oauth/device" => {
+            assert!(
+                body.contains("client_id=slice-cli") && body.contains("scope=cli"),
+                "unexpected device init body: {}",
+                body
+            );
+            (
+                200,
+                json!({
+                    "device_code": "dc_288",
+                    "user_code": "ABCD-1234",
+                    "verification_uri": "https://slicevm.com/device",
+                    "expires_in": 60,
+                    "interval": 1
+                })
+                .to_string(),
+            )
+        }
+        "/oauth/token" => (
+            200,
+            json!({
+                "token_type": "Bearer",
+                "access_token": "slice_live_device_288",
+                "expires_in": 3600,
+                "refresh_token": "slice_ref_288",
+                "scope": "cli"
+            })
+            .to_string(),
+        ),
+        _ => (404, json!({"error":{"code":"not_found"}}).to_string()),
+    });
+
+    let client = mock_client(&srv.base_url);
+    let dev_meta = OAuthMetadata {
+        authorization_endpoint: format!("{}/oauth/authorize", srv.base_url),
+        token_endpoint: format!("{}/oauth/token", srv.base_url),
+        device_authorization_endpoint: Some(format!("{}/oauth/device", srv.base_url)),
+        revocation_endpoint: None,
+    };
+
+    let tok = run_device_flow_with_device_name(
+        &client,
+        &dev_meta,
+        Duration::from_secs(10),
+        "workstation-alpha",
+    )
+    .expect("device flow");
+    assert_eq!(tok.access_token, "slice_live_device_288");
+
+    let reqs = srv.requests.lock().unwrap();
+    let device_post = reqs
+        .iter()
+        .find(|(m, p, _, _)| m == "POST" && p == "/oauth/device")
+        .expect("POST /oauth/device recorded");
+    assert!(
+        device_post.2.contains("device_name=workstation-alpha"),
+        "expected device_name=workstation-alpha in device POST body, got: {}",
+        device_post.2
+    );
+}
+
+#[test]
+fn issue_288_partial_apply_failure_surfaces_applied_list() {
+    let dir = std::env::temp_dir().join(format!("slice_issue_288_apply_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src").join("hello.ts"),
+        "export default function(input: { name: string }) { return { hi: input.name }; }\n",
+    )
+    .unwrap();
+    let manifest_path = dir.join("slice.toml");
+    fs::write(
+        &manifest_path,
+        r#"[cloud]
+account = "acc_demo"
+
+[cloud.functions.hello]
+entry = "./src/hello.ts"
+
+[cloud.mcp.demo]
+description = "Demo MCP"
+"#,
+    )
+    .unwrap();
+
+    let srv = MockHttpServer::start(|method, path, _body, _headers| match (method, path) {
+        ("GET", "/v1/manage/me") => (
+            200,
+            json!({
+                "account": {"id": "acc_demo", "email": "dev@slicevm.com", "plan": "pro"},
+                "session": {"name": "dev-laptop"}
+            })
+            .to_string(),
+        ),
+        ("POST", "/v1/manage/bundles") => (200, json!({"ok": true}).to_string()),
+        ("POST", "/v1/manage/plan") => (
+            200,
+            json!({
+                "planHash": "ph_partial_1",
+                "changes": [
+                    {"action": "create", "kind": "function", "name": "hello", "destructive": false},
+                    {"action": "create", "kind": "server", "name": "demo", "destructive": false}
+                ]
+            })
+            .to_string(),
+        ),
+        ("POST", "/v1/manage/apply") => (
+            500,
+            json!({
+                "error": {
+                    "code": "apply_step_failed",
+                    "message": "failed creating server 'demo'"
+                },
+                "applied": [
+                    {"action": "create", "kind": "function", "name": "hello"}
+                ]
+            })
+            .to_string(),
+        ),
+        _ => (404, json!({"error":{"code":"not_found"}}).to_string()),
+    });
+
+    let cfg_dir = dir.join("cfg");
+    let store = CredentialStore::from_dir(cfg_dir.clone());
+    let mut cf = CredentialsFile {
+        default: "default".to_string(),
+        ..Default::default()
+    };
+    cf.profiles.insert(
+        "default".to_string(),
+        ProfileCredentials {
+            api_url: srv.base_url.clone(),
+            account_id: "acc_demo".to_string(),
+            email: "dev@slicevm.com".to_string(),
+            access_token: "slice_live_apply_288".to_string(),
+            access_expires_at: 9_999_999_999,
+            refresh_token: "slice_ref_apply_288".to_string(),
+            refresh_expires_at: 9_999_999_999,
+            scopes: vec!["cli".to_string()],
+            created_at: 1,
+            device_name: Some("dev-laptop".to_string()),
+        },
+    );
+    store.save_credentials(&cf).expect("save creds");
+
+    unsafe {
+        std::env::set_var("SLICE_CONFIG_DIR", &cfg_dir);
+        std::env::set_var("SLICE_API_URL", &srv.base_url);
+        std::env::set_var("SLICE_CLOUD_ALLOW_INSECURE_HTTP", "1");
+    }
+
+    let global = GlobalCloudFlags::default();
+    let mode_yes = OutputMode {
+        json: false,
+        yes: true,
+        non_interactive: true,
+        stdin_tty: false,
+        stdout_tty: false,
+        stderr_tty: false,
+        color: false,
+    };
+
+    let err = cmd_deploy(
+        &[
+            "--manifest".to_string(),
+            manifest_path.display().to_string(),
+        ],
+        &global,
+        &mode_yes,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "apply_step_failed");
+    assert_eq!(err.exit_code, ExitCode::Unexpected);
+    assert!(
+        err.applied.as_ref().is_some_and(|a| a.len() == 1),
+        "expected applied list on CloudError, got {:?}",
+        err.applied
+    );
+    assert!(
+        err.message.contains("create function hello") && err.message.contains("slice cloud deploy"),
+        "expected applied item and re-run hint in error message, got: {}",
+        err.message
+    );
+    let json_err = err.to_json_value();
+    assert_eq!(json_err["applied"].as_array().map(Vec::len), Some(1));
 
     unsafe {
         std::env::remove_var("SLICE_CONFIG_DIR");

@@ -1,0 +1,5 @@
+{
+    "covers":  "no annotation gives null",
+    "source":  "export default async function (input) { return input }",
+    "schema":  null
+}

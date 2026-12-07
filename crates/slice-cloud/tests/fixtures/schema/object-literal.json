@@ -1,0 +1,26 @@
+{
+    "covers":  "object literal parameter, optional property, array, doc comment as description",
+    "source":  "export default async function (input: { id: number; /** Customer email */ email?: string; tags: string[] }, ctx: any) {\n  return 1;\n}\n",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "id":  {
+                                                 "type":  "number"
+                                             },
+                                      "email":  {
+                                                    "type":  "string",
+                                                    "description":  "Customer email"
+                                                },
+                                      "tags":  {
+                                                   "type":  "array",
+                                                   "items":  {
+                                                                 "type":  "string"
+                                                             }
+                                               }
+                                  },
+                   "required":  [
+                                    "id",
+                                    "tags"
+                                ]
+               }
+}

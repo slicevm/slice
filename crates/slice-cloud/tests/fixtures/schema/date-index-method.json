@@ -1,0 +1,26 @@
+{
+    "covers":  "Date as date-time, index signature, method signatures skipped",
+    "source":  "export default (i: { when: Date; flags: { [k: string]: boolean }; m(): void }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "when":  {
+                                                   "type":  "string",
+                                                   "format":  "date-time"
+                                               },
+                                      "flags":  {
+                                                    "type":  "object",
+                                                    "properties":  {
+
+                                                                   },
+                                                    "additionalProperties":  {
+                                                                                 "type":  "boolean"
+                                                                             }
+                                                }
+                                  },
+                   "required":  [
+                                    "when",
+                                    "flags"
+                                ]
+               }
+}

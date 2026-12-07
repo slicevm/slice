@@ -1,0 +1,19 @@
+{
+    "covers":  "Required\u003cT\u003e makes every property required",
+    "source":  "type P = { a?: string; b?: number }\nexport default (i: Required\u003cP\u003e) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            },
+                                      "b":  {
+                                                "type":  "number"
+                                            }
+                                  },
+                   "required":  [
+                                    "a",
+                                    "b"
+                                ]
+               }
+}

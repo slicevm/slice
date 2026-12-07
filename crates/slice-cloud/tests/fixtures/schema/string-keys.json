@@ -1,0 +1,19 @@
+{
+    "covers":  "quoted and numeric property keys",
+    "source":  "export default (i: { \u0027first-name\u0027: string; 42: number }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "42":  {
+                                                 "type":  "number"
+                                             },
+                                      "first-name":  {
+                                                         "type":  "string"
+                                                     }
+                                  },
+                   "required":  [
+                                    "first-name",
+                                    "42"
+                                ]
+               }
+}

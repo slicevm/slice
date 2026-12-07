@@ -1,0 +1,15 @@
+{
+    "covers":  "object becomes an open object",
+    "source":  "export default (i: { meta: object }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "meta":  {
+                                                   "type":  "object"
+                                               }
+                                  },
+                   "required":  [
+                                    "meta"
+                                ]
+               }
+}

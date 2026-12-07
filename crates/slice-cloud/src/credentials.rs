@@ -37,6 +37,8 @@ pub struct ProfileCredentials {
     pub refresh_expires_at: u64,
     pub scopes: Vec<String>,
     pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 /// Top-level `credentials.json` file stored under the user's config directory.

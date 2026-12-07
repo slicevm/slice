@@ -1,0 +1,15 @@
+{
+    "covers":  "exported declarations resolve too",
+    "source":  "export interface In { a: string }\nexport type Out = number;\nexport default (i: In): Out =\u003e 1",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            }
+                                  },
+                   "required":  [
+                                    "a"
+                                ]
+               }
+}

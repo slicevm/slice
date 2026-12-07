@@ -1,0 +1,5 @@
+{
+    "covers":  "any gives null",
+    "source":  "export default (i: any) =\u003e 0",
+    "schema":  null
+}

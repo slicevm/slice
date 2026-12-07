@@ -1,0 +1,5 @@
+{
+    "covers":  "keyof gives null",
+    "source":  "type T = { a: 1 }\nexport default (i: keyof T) =\u003e 0",
+    "schema":  null
+}

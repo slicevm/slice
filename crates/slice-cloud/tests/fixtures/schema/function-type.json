@@ -1,0 +1,5 @@
+{
+    "covers":  "a function type gives null",
+    "source":  "export default (i: (x: number) =\u003e void) =\u003e 0",
+    "schema":  null
+}

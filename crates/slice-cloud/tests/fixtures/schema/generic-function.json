@@ -1,0 +1,15 @@
+{
+    "covers":  "a generic arrow function",
+    "source":  "export default async \u003cT,\u003e(i: { a: string }) =\u003e i",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            }
+                                  },
+                   "required":  [
+                                    "a"
+                                ]
+               }
+}

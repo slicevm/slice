@@ -1,0 +1,5 @@
+{
+    "covers":  "no default export gives null",
+    "source":  "export const handler = (i: { a: string }) =\u003e 0",
+    "schema":  null
+}

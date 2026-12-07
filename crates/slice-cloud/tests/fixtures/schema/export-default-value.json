@@ -1,0 +1,5 @@
+{
+    "covers":  "an identifier starting with `default` is not a default export",
+    "source":  "export defaultValue;\nexport const x = (i: { a: string }) =\u003e 0",
+    "schema":  null
+}

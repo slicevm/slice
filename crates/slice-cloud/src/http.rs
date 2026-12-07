@@ -1172,7 +1172,8 @@ fn map_426_error(resp: &HttpResponse) -> CloudError {
 
 fn map_http_error(resp: &HttpResponse) -> CloudError {
     let rid = resp.request_id();
-    let (code, message) = if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&resp.body)
+    let parsed_val = serde_json::from_slice::<serde_json::Value>(&resp.body).ok();
+    let (code, message) = if let Some(val) = &parsed_val
         && let Some(err) = val.get("error")
     {
         let c = err
@@ -1192,6 +1193,12 @@ fn map_http_error(resp: &HttpResponse) -> CloudError {
             format!("Slice Cloud returned HTTP {}", resp.status),
         )
     };
+    let applied = parsed_val.as_ref().and_then(|val| {
+        val.get("applied")
+            .or_else(|| val.get("error").and_then(|e| e.get("applied")))
+            .and_then(|v| v.as_array())
+            .cloned()
+    });
 
     let exit_code = match resp.status {
         401 | 403 => ExitCode::Auth,
@@ -1202,7 +1209,9 @@ fn map_http_error(resp: &HttpResponse) -> CloudError {
         _ => ExitCode::Unexpected,
     };
 
-    CloudError::new(code, message, exit_code).with_request_id(rid)
+    CloudError::new(code, message, exit_code)
+        .with_request_id(rid)
+        .with_applied(applied)
 }
 
 /// Parses `Retry-After` header (integer seconds or IMF-fixdate HTTP date), capped at 60s.

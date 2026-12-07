@@ -1,0 +1,5 @@
+{
+    "covers":  "a conditional type gives null",
+    "source":  "type T\u003cX\u003e = X extends string ? 1 : 2\nexport default (i: string extends number ? 1 : 2) =\u003e 0",
+    "schema":  null
+}

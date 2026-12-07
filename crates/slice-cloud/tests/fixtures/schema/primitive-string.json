@@ -1,0 +1,7 @@
+{
+    "covers":  "a string parameter",
+    "source":  "export default function (s: string) { return s }",
+    "schema":  {
+                   "type":  "string"
+               }
+}

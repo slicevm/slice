@@ -1,0 +1,15 @@
+{
+    "covers":  "a named function default export",
+    "source":  "export default async function run(i: { a: string }, ctx) { return i.a }",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            }
+                                  },
+                   "required":  [
+                                    "a"
+                                ]
+               }
+}

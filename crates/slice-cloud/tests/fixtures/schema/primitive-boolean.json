@@ -1,0 +1,7 @@
+{
+    "covers":  "a boolean parameter",
+    "source":  "export default (b: boolean) =\u003e !b",
+    "schema":  {
+                   "type":  "boolean"
+               }
+}

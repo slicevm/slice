@@ -1,0 +1,27 @@
+{
+    "covers":  "true | false becomes boolean; with null it stays an enum",
+    "source":  "export default (i: { b: true | false; c: true | false | null }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "b":  {
+                                                "type":  "boolean"
+                                            },
+                                      "c":  {
+                                                "type":  [
+                                                             "boolean",
+                                                             "null"
+                                                         ],
+                                                "enum":  [
+                                                             true,
+                                                             false,
+                                                             null
+                                                         ]
+                                            }
+                                  },
+                   "required":  [
+                                    "b",
+                                    "c"
+                                ]
+               }
+}

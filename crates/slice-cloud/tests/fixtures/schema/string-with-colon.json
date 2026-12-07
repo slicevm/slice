@@ -1,0 +1,12 @@
+{
+    "covers":  "a destructuring default containing a colon in a string",
+    "source":  "export default ({ a = \u0027x:y\u0027 }: { a?: string }) =\u003e a",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            }
+                                  }
+               }
+}

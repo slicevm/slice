@@ -1,0 +1,19 @@
+{
+    "covers":  "an imported or unknown type becomes {}",
+    "source":  "import type { X } from \u0027./x\u0027;\nexport default (i: { x: X; n: number }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "x":  {
+
+                                            },
+                                      "n":  {
+                                                "type":  "number"
+                                            }
+                                  },
+                   "required":  [
+                                    "x",
+                                    "n"
+                                ]
+               }
+}

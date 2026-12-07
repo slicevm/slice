@@ -625,7 +625,30 @@ fn run_declarative_plan_apply(
         }),
     )?
     .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
-    let apply_resp = send_authenticated(client, store, auth, &apply_req)?;
+    let apply_resp = match send_authenticated(client, store, auth, &apply_req) {
+        Ok(resp) => resp,
+        Err(mut err) => {
+            if let Some(applied_list) = err.applied.as_ref()
+                && !applied_list.is_empty()
+            {
+                let summary = format_applied_changes(applied_list);
+                if !mode.json {
+                    eprintln!("Already applied before failure:\n{}", summary);
+                    eprintln!("Run 'slice cloud deploy' again to converge remaining changes.");
+                }
+                err.message = format!(
+                    "{} (already applied: {}; run 'slice cloud deploy' again to converge)",
+                    err.message,
+                    applied_list
+                        .iter()
+                        .map(format_single_applied)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            return Err(err);
+        }
+    };
     let applied: Value = apply_resp.json()?;
 
     if mode.json {
@@ -639,6 +662,40 @@ fn run_declarative_plan_apply(
         println!("Deploy plan applied successfully.");
     }
     Ok(())
+}
+
+fn format_single_applied(item: &Value) -> String {
+    if let Some(s) = item.as_str() {
+        return s.to_string();
+    }
+    if let Some(obj) = item.as_object() {
+        let action = obj
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("applied");
+        let kind = obj
+            .get("kind")
+            .or_else(|| obj.get("type"))
+            .and_then(Value::as_str);
+        let name = obj
+            .get("name")
+            .or_else(|| obj.get("id"))
+            .and_then(Value::as_str);
+        return match (kind, name) {
+            (Some(k), Some(n)) => format!("{} {} {}", action, k, n),
+            (None, Some(n)) => format!("{} {}", action, n),
+            _ => item.to_string(),
+        };
+    }
+    item.to_string()
+}
+
+fn format_applied_changes(items: &[Value]) -> String {
+    items
+        .iter()
+        .map(|it| format!("  - {}", format_single_applied(it)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Entrypoint for remote `slice cloud fn invoke <name> [--input json | --input-file f] [--version N]` (#278).

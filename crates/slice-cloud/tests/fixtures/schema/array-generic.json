@@ -1,0 +1,25 @@
+{
+    "covers":  "Array\u003cT\u003e and ReadonlyArray\u003cT\u003e",
+    "source":  "export default (i: { a: Array\u003cstring\u003e; b: ReadonlyArray\u003cnumber\u003e }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "array",
+                                                "items":  {
+                                                              "type":  "string"
+                                                          }
+                                            },
+                                      "b":  {
+                                                "type":  "array",
+                                                "items":  {
+                                                              "type":  "number"
+                                                          }
+                                            }
+                                  },
+                   "required":  [
+                                    "a",
+                                    "b"
+                                ]
+               }
+}
