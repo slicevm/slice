@@ -1,0 +1,7 @@
+{
+    "covers":  "a primitive parameter",
+    "source":  "export default (n: number) =\u003e n + 1",
+    "schema":  {
+                   "type":  "number"
+               }
+}

@@ -41,6 +41,7 @@ pub struct CloudError {
     pub message: String,
     pub exit_code: ExitCode,
     pub request_id: Option<String>,
+    pub applied: Option<Vec<serde_json::Value>>,
 }
 
 impl CloudError {
@@ -50,11 +51,17 @@ impl CloudError {
             message: message.into(),
             exit_code,
             request_id: None,
+            applied: None,
         }
     }
 
     pub fn with_request_id(mut self, request_id: Option<String>) -> Self {
         self.request_id = request_id;
+        self
+    }
+
+    pub fn with_applied(mut self, applied: Option<Vec<serde_json::Value>>) -> Self {
+        self.applied = applied;
         self
     }
 
@@ -91,12 +98,21 @@ impl CloudError {
     /// Stable JSON error envelope for `--json` mode: `{"error":{"code":"...","message":"..."}}`.
     pub fn to_json_value(&self) -> serde_json::Value {
         let msg = self.formatted_message();
-        json!({
-            "error": {
+        let mut root = serde_json::Map::new();
+        root.insert(
+            "error".to_string(),
+            json!({
                 "code": self.code,
                 "message": msg,
-            }
-        })
+            }),
+        );
+        if let Some(applied) = &self.applied {
+            root.insert(
+                "applied".to_string(),
+                serde_json::Value::Array(applied.clone()),
+            );
+        }
+        serde_json::Value::Object(root)
     }
 }
 

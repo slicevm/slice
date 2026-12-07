@@ -1,0 +1,30 @@
+{
+    "covers":  "type alias intersection, destructured parameter, `export default name`, `| undefined` makes a property optional",
+    "source":  "type In = { q: string; limit?: number | undefined; mode: \u0027a\u0027 | \u0027b\u0027 } \u0026 { extra: boolean };\nconst handler = async ({ q, limit }: In, ctx: unknown) =\u003e q;\nexport default handler;\n",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "q":  {
+                                                "type":  "string"
+                                            },
+                                      "limit":  {
+                                                    "type":  "number"
+                                                },
+                                      "mode":  {
+                                                   "type":  "string",
+                                                   "enum":  [
+                                                                "a",
+                                                                "b"
+                                                            ]
+                                               },
+                                      "extra":  {
+                                                    "type":  "boolean"
+                                                }
+                                  },
+                   "required":  [
+                                    "q",
+                                    "mode",
+                                    "extra"
+                                ]
+               }
+}

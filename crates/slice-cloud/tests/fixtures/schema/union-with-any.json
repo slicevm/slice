@@ -1,0 +1,19 @@
+{
+    "covers":  "a union containing an unknown reference becomes {}",
+    "source":  "import type { X } from \u0027./x\u0027;\nexport default (i: { v: string | X; n: number }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "v":  {
+
+                                            },
+                                      "n":  {
+                                                "type":  "number"
+                                            }
+                                  },
+                   "required":  [
+                                    "v",
+                                    "n"
+                                ]
+               }
+}

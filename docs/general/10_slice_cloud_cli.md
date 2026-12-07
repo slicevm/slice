@@ -138,7 +138,7 @@ slice cloud deploy --prune --yes
 
 1. **Bundle**: Oxc bundles each function and its local/`node_modules` imports into a self-contained JS module ending with a single `export default __slice_entry;`.
 2. **Verify locally**: Compiles locally to catch syntax errors and runs `smoke_input` if configured. **Compiled bytecode is never uploaded** -- only the bundled JS source and its SHA-256 digest are sent.
-3. **Plan & Apply**: When `[cloud.mcp.*]` is declared (or `--prune` is passed), `POST /v1/manage/plan` computes a server-side diff and `POST /v1/manage/apply` applies it atomically with `planHash` concurrency protection (`409 plan_stale` -> exit `4`). Destructive changes require TTY confirmation or `--yes`.
+3. **Plan & Apply**: When `[cloud.mcp.*]` is declared (or `--prune` is passed), `POST /v1/manage/plan` computes a server-side diff and `POST /v1/manage/apply` runs the changes in order (functions, then servers, then deletions) with `planHash` concurrency protection (`409 plan_stale` -> exit `4`). Apply is not atomic: if a step fails, the response includes the `applied` list of changes already made, which the CLI prints before exiting non-zero; re-running `slice cloud deploy` converges the remaining changes. Destructive changes require TTY confirmation or `--yes`.
 
 ### Managing Functions & Hosted MCP Servers
 ```bash

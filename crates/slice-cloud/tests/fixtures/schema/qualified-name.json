@@ -1,0 +1,19 @@
+{
+    "covers":  "a qualified name becomes {}",
+    "source":  "export default (i: { e: Foo.Bar; n: number }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "e":  {
+
+                                            },
+                                      "n":  {
+                                                "type":  "number"
+                                            }
+                                  },
+                   "required":  [
+                                    "e",
+                                    "n"
+                                ]
+               }
+}

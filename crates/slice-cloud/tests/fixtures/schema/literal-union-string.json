@@ -1,0 +1,19 @@
+{
+    "covers":  "string literal union becomes an enum",
+    "source":  "export default (i: { mode: \u0027fast\u0027 | \u0027slow\u0027 }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "mode":  {
+                                                   "type":  "string",
+                                                   "enum":  [
+                                                                "fast",
+                                                                "slow"
+                                                            ]
+                                               }
+                                  },
+                   "required":  [
+                                    "mode"
+                                ]
+               }
+}

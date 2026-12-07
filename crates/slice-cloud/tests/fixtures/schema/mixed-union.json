@@ -1,0 +1,30 @@
+{
+    "covers":  "a union of object types becomes anyOf",
+    "source":  "type A = { a: string }\ntype B = { b: number }\nexport default (i: A | B) =\u003e 0",
+    "schema":  {
+                   "anyOf":  [
+                                 {
+                                     "type":  "object",
+                                     "properties":  {
+                                                        "a":  {
+                                                                  "type":  "string"
+                                                              }
+                                                    },
+                                     "required":  [
+                                                      "a"
+                                                  ]
+                                 },
+                                 {
+                                     "type":  "object",
+                                     "properties":  {
+                                                        "b":  {
+                                                                  "type":  "number"
+                                                              }
+                                                    },
+                                     "required":  [
+                                                      "b"
+                                                  ]
+                                 }
+                             ]
+               }
+}

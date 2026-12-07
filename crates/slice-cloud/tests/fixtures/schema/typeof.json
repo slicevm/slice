@@ -1,0 +1,5 @@
+{
+    "covers":  "typeof gives null",
+    "source":  "const x = { a: 1 };\nexport default (i: typeof x) =\u003e 0",
+    "schema":  null
+}

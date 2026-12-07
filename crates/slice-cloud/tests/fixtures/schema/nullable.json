@@ -1,0 +1,26 @@
+{
+    "covers":  "T | null becomes a type list",
+    "source":  "export default (i: { name: string | null; at: Date | null }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "name":  {
+                                                   "type":  [
+                                                                "string",
+                                                                "null"
+                                                            ]
+                                               },
+                                      "at":  {
+                                                 "type":  [
+                                                              "string",
+                                                              "null"
+                                                          ],
+                                                 "format":  "date-time"
+                                             }
+                                  },
+                   "required":  [
+                                    "name",
+                                    "at"
+                                ]
+               }
+}

@@ -1,0 +1,13 @@
+{
+    "covers":  "arrays of arrays",
+    "source":  "export default (i: number[][]) =\u003e 0",
+    "schema":  {
+                   "type":  "array",
+                   "items":  {
+                                 "type":  "array",
+                                 "items":  {
+                                               "type":  "number"
+                                           }
+                             }
+               }
+}

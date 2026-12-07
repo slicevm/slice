@@ -1,0 +1,19 @@
+{
+    "covers":  "Record over a literal union gives required properties",
+    "source":  "export default (i: Record\u003c\u0027a\u0027 | \u0027b\u0027, string\u003e) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            },
+                                      "b":  {
+                                                "type":  "string"
+                                            }
+                                  },
+                   "required":  [
+                                    "a",
+                                    "b"
+                                ]
+               }
+}

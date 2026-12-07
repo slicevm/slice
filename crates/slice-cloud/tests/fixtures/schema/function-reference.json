@@ -1,0 +1,15 @@
+{
+    "covers":  "`export default name` resolving to a function declaration",
+    "source":  "async function main(i: { n: number }) { return i.n }\nexport default main;",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "n":  {
+                                                "type":  "number"
+                                            }
+                                  },
+                   "required":  [
+                                    "n"
+                                ]
+               }
+}

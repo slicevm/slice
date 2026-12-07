@@ -1,0 +1,31 @@
+{
+    "covers":  "intersection of non-object types becomes allOf",
+    "source":  "export default (i: { a: string \u0026 { brand: \u0027id\u0027 } }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "allOf":  [
+                                                              {
+                                                                  "type":  "string"
+                                                              },
+                                                              {
+                                                                  "type":  "object",
+                                                                  "properties":  {
+                                                                                     "brand":  {
+                                                                                                   "type":  "string",
+                                                                                                   "const":  "id"
+                                                                                               }
+                                                                                 },
+                                                                  "required":  [
+                                                                                   "brand"
+                                                                               ]
+                                                              }
+                                                          ]
+                                            }
+                                  },
+                   "required":  [
+                                    "a"
+                                ]
+               }
+}

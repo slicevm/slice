@@ -1,0 +1,26 @@
+{
+    "covers":  "a single literal",
+    "source":  "export default (i: { kind: \"x\"; n: 7; ok: true }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "kind":  {
+                                                   "type":  "string",
+                                                   "const":  "x"
+                                               },
+                                      "n":  {
+                                                "type":  "number",
+                                                "const":  7
+                                            },
+                                      "ok":  {
+                                                 "type":  "boolean",
+                                                 "const":  true
+                                             }
+                                  },
+                   "required":  [
+                                    "kind",
+                                    "n",
+                                    "ok"
+                                ]
+               }
+}

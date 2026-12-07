@@ -1,0 +1,22 @@
+{
+    "covers":  "Readonly\u003cT\u003e, readonly arrays and readonly properties",
+    "source":  "type P = { readonly a: string; b: readonly number[] }\nexport default (i: Readonly\u003cP\u003e) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            },
+                                      "b":  {
+                                                "type":  "array",
+                                                "items":  {
+                                                              "type":  "number"
+                                                          }
+                                            }
+                                  },
+                   "required":  [
+                                    "a",
+                                    "b"
+                                ]
+               }
+}

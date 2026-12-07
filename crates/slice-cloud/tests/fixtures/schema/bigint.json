@@ -1,0 +1,7 @@
+{
+    "covers":  "bigint becomes integer",
+    "source":  "export default (n: bigint) =\u003e n",
+    "schema":  {
+                   "type":  "integer"
+               }
+}

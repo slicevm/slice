@@ -1,0 +1,18 @@
+{
+    "covers":  "a recursive type stops at {}",
+    "source":  "type Self = { child?: Self; v: string }\nexport default (i: Self) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "child":  {
+
+                                                },
+                                      "v":  {
+                                                "type":  "string"
+                                            }
+                                  },
+                   "required":  [
+                                    "v"
+                                ]
+               }
+}

@@ -1,0 +1,20 @@
+{
+    "covers":  "number literal union",
+    "source":  "export default (i: { level: 1 | 2 | 3 }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "level":  {
+                                                    "type":  "number",
+                                                    "enum":  [
+                                                                 1,
+                                                                 2,
+                                                                 3
+                                                             ]
+                                                }
+                                  },
+                   "required":  [
+                                    "level"
+                                ]
+               }
+}

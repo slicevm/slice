@@ -164,6 +164,7 @@ fn setup_profile(cfg_dir: &Path, api_url: &str) -> CredentialStore {
             refresh_expires_at: 9_999_999_999,
             scopes: vec!["cli".to_string()],
             created_at: 1,
+            device_name: None,
         },
     );
     store.save_credentials(&cf).expect("save creds");

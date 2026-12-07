@@ -1,0 +1,5 @@
+{
+    "covers":  "a default value without a type gives null",
+    "source":  "export default (i = 3) =\u003e i",
+    "schema":  null
+}

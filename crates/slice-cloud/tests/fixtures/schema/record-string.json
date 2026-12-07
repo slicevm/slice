@@ -1,0 +1,10 @@
+{
+    "covers":  "Record\u003cstring, T\u003e",
+    "source":  "export default function (i: Record\u003cstring, number\u003e) {}",
+    "schema":  {
+                   "type":  "object",
+                   "additionalProperties":  {
+                                                "type":  "number"
+                                            }
+               }
+}

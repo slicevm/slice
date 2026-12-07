@@ -1,0 +1,19 @@
+{
+    "covers":  "line and block comments are ignored",
+    "source":  "export default (/* the input */ i: {\n  // a comment\n  a: string; /* another */ b: number\n}) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            },
+                                      "b":  {
+                                                "type":  "number"
+                                            }
+                                  },
+                   "required":  [
+                                    "a",
+                                    "b"
+                                ]
+               }
+}

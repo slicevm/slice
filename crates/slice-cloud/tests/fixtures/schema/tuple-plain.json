@@ -1,0 +1,20 @@
+{
+    "covers":  "plain tuple with mixed types",
+    "source":  "export default (i: [string, number, boolean]) =\u003e 0",
+    "schema":  {
+                   "type":  "array",
+                   "prefixItems":  [
+                                       {
+                                           "type":  "string"
+                                       },
+                                       {
+                                           "type":  "number"
+                                       },
+                                       {
+                                           "type":  "boolean"
+                                       }
+                                   ],
+                   "minItems":  3,
+                   "maxItems":  3
+               }
+}

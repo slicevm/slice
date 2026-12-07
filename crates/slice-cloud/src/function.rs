@@ -6,7 +6,7 @@ use crate::manifest::{CloudFunctionConfig, CloudManifest};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     Declaration, ExportDefaultDeclarationKind, Expression, Statement, TSInterfaceDeclaration,
-    TSLiteral, TSSignature, TSType, TSTypeName,
+    TSLiteral, TSSignature, TSTupleElement, TSType, TSTypeName,
 };
 use oxc::parser::Parser;
 use oxc::span::{GetSpan, SourceType};
@@ -184,11 +184,20 @@ pub fn invoke_function_local(
 
 /// Infers the JSON Schema for a cloud function's first parameter using the Oxc TypeScript AST.
 ///
-/// Returns `Ok(None)` when the first parameter has no type annotation or is typed as `any`/`unknown`.
+/// Returns `Ok(None)` when the first parameter has no type annotation, is typed as `any`/`unknown`/
+/// unsupported top-level type, or exceeds the 16 KB serialized schema limit.
 pub fn infer_input_schema_from_source(source: &str) -> Result<Option<Value>, CloudError> {
     let allocator = Allocator::default();
     let source_type = SourceType::ts();
     let ret = Parser::new(&allocator, source, source_type).parse();
+    let has_export_default = ret
+        .program
+        .body
+        .iter()
+        .any(|s| matches!(s, Statement::ExportDefaultDeclaration(_)));
+    if !ret.diagnostics.is_empty() && !has_export_default {
+        return Ok(None);
+    }
     if !ret.diagnostics.is_empty() {
         return Err(CloudError::validation(format!(
             "TypeScript parse error while inferring input schema: {}",
@@ -308,18 +317,104 @@ pub fn infer_input_schema_from_source(source: &str) -> Result<Option<Value>, Clo
     let Some(type_ann) = first_param_type else {
         return Ok(None);
     };
-    if matches!(
-        type_ann.type_annotation,
-        TSType::TSAnyKeyword(_) | TSType::TSUnknownKeyword(_)
-    ) {
+    if is_top_level_unsupported(&type_ann.type_annotation) {
         return Ok(None);
     }
 
     let mut visiting = HashSet::new();
-    Ok(Some(ctx.ts_type_to_schema(
-        &type_ann.type_annotation,
-        &mut visiting,
-    )))
+    let schema = ctx.ts_type_to_schema(&type_ann.type_annotation, &mut visiting, 0);
+    if schema.as_object().is_some_and(Map::is_empty) {
+        return Ok(None);
+    }
+    if serde_json::to_string(&schema)
+        .map(|s| s.len() > 16_384)
+        .unwrap_or(true)
+    {
+        return Ok(None);
+    }
+    Ok(Some(schema))
+}
+
+const MAX_SCHEMA_DEPTH: usize = 32;
+
+fn is_top_level_unsupported(ty: &TSType<'_>) -> bool {
+    match ty {
+        TSType::TSParenthesizedType(p) => is_top_level_unsupported(&p.type_annotation),
+        TSType::TSAnyKeyword(_)
+        | TSType::TSUnknownKeyword(_)
+        | TSType::TSConditionalType(_)
+        | TSType::TSFunctionType(_)
+        | TSType::TSTypeQuery(_)
+        | TSType::TSVoidKeyword(_)
+        | TSType::TSUndefinedKeyword(_)
+        | TSType::TSNeverKeyword(_) => true,
+        TSType::TSTypeOperatorType(op) => {
+            op.operator != oxc::ast::ast::TSTypeOperatorOperator::Readonly
+                || is_top_level_unsupported(&op.type_annotation)
+        }
+        _ => false,
+    }
+}
+
+fn json_number_from_f64(n: f64) -> Value {
+    if n.is_finite() && n.fract() == 0.0 && n >= (i64::MIN as f64) && n <= (i64::MAX as f64) {
+        Value::Number(serde_json::Number::from(n as i64))
+    } else {
+        json!(n)
+    }
+}
+
+fn is_undefined_or_void(ty: &TSType<'_>) -> bool {
+    match ty {
+        TSType::TSParenthesizedType(p) => is_undefined_or_void(&p.type_annotation),
+        TSType::TSUndefinedKeyword(_) | TSType::TSVoidKeyword(_) => true,
+        _ => false,
+    }
+}
+
+fn is_any_or_unknown(ty: &TSType<'_>) -> bool {
+    match ty {
+        TSType::TSParenthesizedType(p) => is_any_or_unknown(&p.type_annotation),
+        TSType::TSAnyKeyword(_) | TSType::TSUnknownKeyword(_) => true,
+        _ => false,
+    }
+}
+
+fn type_contains_undefined_or_void(ty: &TSType<'_>) -> bool {
+    match ty {
+        TSType::TSParenthesizedType(p) => type_contains_undefined_or_void(&p.type_annotation),
+        TSType::TSUndefinedKeyword(_) | TSType::TSVoidKeyword(_) => true,
+        TSType::TSUnionType(u) => u.types.iter().any(is_undefined_or_void),
+        _ => false,
+    }
+}
+
+fn extract_literal_string_keys<'a>(
+    ty: &'a TSType<'a>,
+    ctx: &SchemaInferCtx<'a>,
+) -> Option<Vec<String>> {
+    match ty {
+        TSType::TSParenthesizedType(p) => extract_literal_string_keys(&p.type_annotation, ctx),
+        TSType::TSLiteralType(lit) => match &lit.literal {
+            TSLiteral::StringLiteral(s) => Some(vec![s.value.as_str()?.to_string()]),
+            _ => None,
+        },
+        TSType::TSUnionType(u) => {
+            let mut keys = Vec::new();
+            for t in &u.types {
+                keys.extend(extract_literal_string_keys(t, ctx)?);
+            }
+            if keys.is_empty() { None } else { Some(keys) }
+        }
+        TSType::TSTypeReference(tr) => {
+            let TSTypeName::IdentifierReference(id) = &tr.type_name else {
+                return None;
+            };
+            let alias = ctx.type_aliases.get(id.name.as_str())?;
+            extract_literal_string_keys(alias, ctx)
+        }
+        _ => None,
+    }
 }
 
 struct SchemaInferCtx<'a> {
@@ -331,31 +426,79 @@ struct SchemaInferCtx<'a> {
 }
 
 impl<'a> SchemaInferCtx<'a> {
-    fn ts_type_to_schema(&self, ty: &'a TSType<'a>, visiting: &mut HashSet<&'a str>) -> Value {
+    fn ts_type_to_schema(
+        &self,
+        ty: &'a TSType<'a>,
+        visiting: &mut HashSet<&'a str>,
+        depth: usize,
+    ) -> Value {
+        if depth > MAX_SCHEMA_DEPTH {
+            return json!({});
+        }
         match ty {
             TSType::TSStringKeyword(_) => json!({ "type": "string" }),
             TSType::TSNumberKeyword(_) => json!({ "type": "number" }),
+            TSType::TSBigIntKeyword(_) => json!({ "type": "integer" }),
             TSType::TSBooleanKeyword(_) => json!({ "type": "boolean" }),
             TSType::TSNullKeyword(_) => json!({ "type": "null" }),
-            TSType::TSAnyKeyword(_) | TSType::TSUnknownKeyword(_) => json!({}),
-            TSType::TSParenthesizedType(p) => self.ts_type_to_schema(&p.type_annotation, visiting),
+            TSType::TSObjectKeyword(_) => json!({ "type": "object" }),
+            TSType::TSAnyKeyword(_)
+            | TSType::TSUnknownKeyword(_)
+            | TSType::TSVoidKeyword(_)
+            | TSType::TSUndefinedKeyword(_) => json!({}),
+            TSType::TSParenthesizedType(p) => {
+                self.ts_type_to_schema(&p.type_annotation, visiting, depth + 1)
+            }
+            TSType::TSTypeOperatorType(op)
+                if op.operator == oxc::ast::ast::TSTypeOperatorOperator::Readonly =>
+            {
+                self.ts_type_to_schema(&op.type_annotation, visiting, depth + 1)
+            }
             TSType::TSLiteralType(lit) => match &lit.literal {
-                TSLiteral::StringLiteral(s) => json!({ "const": s.value.as_str() }),
-                TSLiteral::NumericLiteral(n) => json!({ "const": n.value }),
-                TSLiteral::BooleanLiteral(b) => json!({ "const": b.value }),
+                TSLiteral::StringLiteral(s) => {
+                    json!({ "type": "string", "const": s.value.as_str() })
+                }
+                TSLiteral::NumericLiteral(n) => {
+                    json!({ "type": "number", "const": json_number_from_f64(n.value) })
+                }
+                TSLiteral::BooleanLiteral(b) => {
+                    json!({ "type": "boolean", "const": b.value })
+                }
+                TSLiteral::UnaryExpression(u) => {
+                    if let Expression::NumericLiteral(n) = &u.argument {
+                        let v = match u.operator {
+                            oxc::ast::ast::UnaryOperator::UnaryNegation => -n.value,
+                            _ => n.value,
+                        };
+                        json!({ "type": "number", "const": json_number_from_f64(v) })
+                    } else {
+                        json!({})
+                    }
+                }
                 _ => json!({}),
             },
             TSType::TSArrayType(arr) => {
-                let item = self.ts_type_to_schema(&arr.element_type, visiting);
+                let item = self.ts_type_to_schema(&arr.element_type, visiting, depth + 1);
                 json!({ "type": "array", "items": item })
             }
             TSType::TSTupleType(tup) => {
                 let prefix: Vec<Value> = tup
                     .element_types
                     .iter()
-                    .map(|el| match el.as_ts_type() {
-                        Some(t) => self.ts_type_to_schema(t, visiting),
-                        None => json!({}),
+                    .map(|el| match el {
+                        TSTupleElement::TSNamedTupleMember(named) => {
+                            match named.element_type.as_ts_type() {
+                                Some(t) => self.ts_type_to_schema(t, visiting, depth + 1),
+                                None => json!({}),
+                            }
+                        }
+                        TSTupleElement::TSOptionalType(opt) => {
+                            self.ts_type_to_schema(&opt.type_annotation, visiting, depth + 1)
+                        }
+                        other => match other.as_ts_type() {
+                            Some(t) => self.ts_type_to_schema(t, visiting, depth + 1),
+                            None => json!({}),
+                        },
                     })
                     .collect();
                 let len = prefix.len();
@@ -366,39 +509,17 @@ impl<'a> SchemaInferCtx<'a> {
                     "maxItems": len,
                 })
             }
-            TSType::TSTypeLiteral(lit) => self.signatures_to_object_schema(&lit.members, visiting),
-            TSType::TSUnionType(u) => {
-                // Collapse pure string/number/boolean literal unions into `enum` when all members are literals.
-                let mut enum_vals = Vec::new();
-                let mut all_literals = !u.types.is_empty();
-                for t in &u.types {
-                    match t {
-                        TSType::TSLiteralType(lit) => match &lit.literal {
-                            TSLiteral::StringLiteral(s) => enum_vals.push(json!(s.value.as_str())),
-                            TSLiteral::NumericLiteral(n) => enum_vals.push(json!(n.value)),
-                            TSLiteral::BooleanLiteral(b) => enum_vals.push(json!(b.value)),
-                            _ => all_literals = false,
-                        },
-                        _ => all_literals = false,
-                    }
-                }
-                if all_literals {
-                    json!({ "enum": enum_vals })
-                } else {
-                    let variants: Vec<Value> = u
-                        .types
-                        .iter()
-                        .map(|t| self.ts_type_to_schema(t, visiting))
-                        .collect();
-                    json!({ "anyOf": variants })
-                }
+            TSType::TSTypeLiteral(lit) => {
+                self.signatures_to_object_schema(&lit.members, visiting, depth + 1)
             }
+            TSType::TSUnionType(u) => self.union_to_schema(&u.types, visiting, depth + 1),
             TSType::TSIntersectionType(inter) => {
+                let mut schemas = Vec::with_capacity(inter.types.len());
                 let mut merged_props = Map::new();
                 let mut merged_req: Vec<String> = Vec::new();
                 let mut all_objects = !inter.types.is_empty();
                 for t in &inter.types {
-                    let s = self.ts_type_to_schema(t, visiting);
+                    let s = self.ts_type_to_schema(t, visiting, depth + 1);
                     if s.get("type").and_then(Value::as_str) == Some("object") {
                         if let Some(props) = s.get("properties").and_then(Value::as_object) {
                             for (k, v) in props {
@@ -417,6 +538,7 @@ impl<'a> SchemaInferCtx<'a> {
                     } else {
                         all_objects = false;
                     }
+                    schemas.push(s);
                 }
                 if all_objects {
                     let mut obj = Map::new();
@@ -426,6 +548,8 @@ impl<'a> SchemaInferCtx<'a> {
                         obj.insert("required".to_string(), json!(merged_req));
                     }
                     Value::Object(obj)
+                } else if !schemas.is_empty() {
+                    json!({ "allOf": schemas })
                 } else {
                     json!({})
                 }
@@ -436,22 +560,42 @@ impl<'a> SchemaInferCtx<'a> {
                 };
                 let name = id.name.as_str();
                 match name {
+                    "Date" => json!({ "type": "string", "format": "date-time" }),
                     "Array" | "ReadonlyArray" => {
                         let item = tr
                             .type_arguments
                             .as_ref()
                             .and_then(|args| args.params.first())
-                            .map(|t| self.ts_type_to_schema(t, visiting))
+                            .map(|t| self.ts_type_to_schema(t, visiting, depth + 1))
                             .unwrap_or_else(|| json!({}));
                         json!({ "type": "array", "items": item })
                     }
                     "Record" => {
+                        let key_ty = tr
+                            .type_arguments
+                            .as_ref()
+                            .and_then(|args| args.params.first());
                         let val_schema = tr
                             .type_arguments
                             .as_ref()
                             .and_then(|args| args.params.get(1))
-                            .map(|t| self.ts_type_to_schema(t, visiting))
+                            .map(|t| self.ts_type_to_schema(t, visiting, depth + 1))
                             .unwrap_or_else(|| json!({}));
+                        if let Some(kt) = key_ty
+                            && let Some(keys) = extract_literal_string_keys(kt, self)
+                        {
+                            let mut props = Map::new();
+                            let mut req = Vec::with_capacity(keys.len());
+                            for k in keys {
+                                props.insert(k.clone(), val_schema.clone());
+                                req.push(k);
+                            }
+                            return json!({
+                                "type": "object",
+                                "properties": props,
+                                "required": req,
+                            });
+                        }
                         json!({ "type": "object", "additionalProperties": val_schema })
                     }
                     "Partial" => {
@@ -459,21 +603,45 @@ impl<'a> SchemaInferCtx<'a> {
                             .type_arguments
                             .as_ref()
                             .and_then(|args| args.params.first())
-                            .map(|t| self.ts_type_to_schema(t, visiting))
+                            .map(|t| self.ts_type_to_schema(t, visiting, depth + 1))
                             .unwrap_or_else(|| json!({}));
                         if let Some(obj) = inner.as_object_mut() {
                             obj.remove("required");
                         }
                         inner
                     }
+                    "Required" => {
+                        let mut inner = tr
+                            .type_arguments
+                            .as_ref()
+                            .and_then(|args| args.params.first())
+                            .map(|t| self.ts_type_to_schema(t, visiting, depth + 1))
+                            .unwrap_or_else(|| json!({}));
+                        if let Some(obj) = inner.as_object_mut()
+                            && let Some(props) = obj.get("properties").and_then(Value::as_object)
+                        {
+                            let req: Vec<Value> =
+                                props.keys().map(|k| Value::String(k.clone())).collect();
+                            if !req.is_empty() {
+                                obj.insert("required".to_string(), Value::Array(req));
+                            }
+                        }
+                        inner
+                    }
+                    "Readonly" => tr
+                        .type_arguments
+                        .as_ref()
+                        .and_then(|args| args.params.first())
+                        .map(|t| self.ts_type_to_schema(t, visiting, depth + 1))
+                        .unwrap_or_else(|| json!({})),
                     _ => {
                         if !visiting.insert(name) {
                             return json!({});
                         }
                         let res = if let Some(alias_ty) = self.type_aliases.get(name) {
-                            self.ts_type_to_schema(alias_ty, visiting)
+                            self.ts_type_to_schema(alias_ty, visiting, depth + 1)
                         } else if let Some(iface) = self.interfaces.get(name) {
-                            self.signatures_to_object_schema(&iface.body.body, visiting)
+                            self.interface_to_object_schema(iface, visiting, depth + 1)
                         } else {
                             json!({})
                         };
@@ -486,10 +654,195 @@ impl<'a> SchemaInferCtx<'a> {
         }
     }
 
+    fn union_to_schema(
+        &self,
+        types: &'a [TSType<'a>],
+        visiting: &mut HashSet<&'a str>,
+        depth: usize,
+    ) -> Value {
+        if types.iter().any(is_any_or_unknown) {
+            return json!({});
+        }
+        // Strip `undefined` / `void` members (optionality is handled on properties).
+        let filtered: Vec<&'a TSType<'a>> =
+            types.iter().filter(|t| !is_undefined_or_void(t)).collect();
+        if filtered.is_empty() {
+            return json!({});
+        }
+        if filtered.len() == 1 {
+            return self.ts_type_to_schema(filtered[0], visiting, depth + 1);
+        }
+
+        let has_null = filtered
+            .iter()
+            .any(|t| matches!(t, TSType::TSNullKeyword(_)));
+        let non_null: Vec<&'a TSType<'a>> = filtered
+            .iter()
+            .copied()
+            .filter(|t| !matches!(t, TSType::TSNullKeyword(_)))
+            .collect();
+
+        // Check if all non-null members are literals of a single kind (string / number / boolean).
+        let mut lit_kind: Option<&'static str> = None;
+        let mut all_same_lit = !non_null.is_empty();
+        let mut enum_vals: Vec<Value> = Vec::new();
+        for t in &filtered {
+            match t {
+                TSType::TSNullKeyword(_) => {
+                    enum_vals.push(Value::Null);
+                }
+                TSType::TSLiteralType(lit) => match &lit.literal {
+                    TSLiteral::StringLiteral(s) => {
+                        if lit_kind.is_some_and(|k| k != "string") {
+                            all_same_lit = false;
+                        }
+                        lit_kind = Some("string");
+                        enum_vals.push(Value::String(
+                            s.value.as_str().unwrap_or_default().to_string(),
+                        ));
+                    }
+                    TSLiteral::NumericLiteral(n) => {
+                        if lit_kind.is_some_and(|k| k != "number") {
+                            all_same_lit = false;
+                        }
+                        lit_kind = Some("number");
+                        enum_vals.push(json_number_from_f64(n.value));
+                    }
+                    TSLiteral::BooleanLiteral(b) => {
+                        if lit_kind.is_some_and(|k| k != "boolean") {
+                            all_same_lit = false;
+                        }
+                        lit_kind = Some("boolean");
+                        enum_vals.push(Value::Bool(b.value));
+                    }
+                    _ => all_same_lit = false,
+                },
+                _ => all_same_lit = false,
+            }
+        }
+
+        if all_same_lit && let Some(kind) = lit_kind {
+            if kind == "boolean"
+                && !has_null
+                && enum_vals.contains(&Value::Bool(true))
+                && enum_vals.contains(&Value::Bool(false))
+            {
+                return json!({ "type": "boolean" });
+            }
+            let type_val = if has_null {
+                json!([kind, "null"])
+            } else {
+                json!(kind)
+            };
+            return json!({ "type": type_val, "enum": enum_vals });
+        }
+
+        // `T | null` where `T` has a single scalar `type` string (e.g., string, number, Date).
+        if has_null && non_null.len() == 1 {
+            let mut inner = self.ts_type_to_schema(non_null[0], visiting, depth + 1);
+            if let Some(obj) = inner.as_object_mut()
+                && let Some(t_str) = obj.get("type").and_then(Value::as_str).map(str::to_string)
+            {
+                obj.insert("type".to_string(), json!([t_str, "null"]));
+                return inner;
+            }
+        }
+
+        let variants: Vec<Value> = filtered
+            .iter()
+            .map(|t| self.ts_type_to_schema(t, visiting, depth + 1))
+            .collect();
+        if variants
+            .iter()
+            .any(|v| v.as_object().is_some_and(Map::is_empty))
+        {
+            return json!({});
+        }
+        json!({ "anyOf": variants })
+    }
+
+    fn interface_to_object_schema(
+        &self,
+        iface: &'a TSInterfaceDeclaration<'a>,
+        visiting: &mut HashSet<&'a str>,
+        depth: usize,
+    ) -> Value {
+        let mut props = Map::new();
+        let mut required: Vec<String> = Vec::new();
+        let mut additional_props: Option<Value> = None;
+
+        for heritage in &iface.extends {
+            if let TSTypeName::IdentifierReference(id) = &heritage.type_name {
+                let parent_name = id.name.as_str();
+                if visiting.insert(parent_name) {
+                    let parent_schema = if let Some(parent_iface) = self.interfaces.get(parent_name)
+                    {
+                        self.interface_to_object_schema(parent_iface, visiting, depth + 1)
+                    } else if let Some(parent_alias) = self.type_aliases.get(parent_name) {
+                        self.ts_type_to_schema(parent_alias, visiting, depth + 1)
+                    } else {
+                        json!({})
+                    };
+                    visiting.remove(parent_name);
+                    if let Some(p_props) =
+                        parent_schema.get("properties").and_then(Value::as_object)
+                    {
+                        for (k, v) in p_props {
+                            props.insert(k.clone(), v.clone());
+                        }
+                    }
+                    if let Some(p_req) = parent_schema.get("required").and_then(Value::as_array) {
+                        for r in p_req {
+                            if let Some(rs) = r.as_str()
+                                && !required.iter().any(|x| x == rs)
+                            {
+                                required.push(rs.to_string());
+                            }
+                        }
+                    }
+                    if let Some(ap) = parent_schema.get("additionalProperties") {
+                        additional_props = Some(ap.clone());
+                    }
+                }
+            }
+        }
+
+        let own = self.signatures_to_object_schema(&iface.body.body, visiting, depth + 1);
+        if let Some(own_props) = own.get("properties").and_then(Value::as_object) {
+            for (k, v) in own_props {
+                props.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some(own_req) = own.get("required").and_then(Value::as_array) {
+            for r in own_req {
+                if let Some(rs) = r.as_str()
+                    && !required.iter().any(|x| x == rs)
+                {
+                    required.push(rs.to_string());
+                }
+            }
+        }
+        if let Some(ap) = own.get("additionalProperties") {
+            additional_props = Some(ap.clone());
+        }
+
+        let mut out = Map::new();
+        out.insert("type".to_string(), json!("object"));
+        out.insert("properties".to_string(), Value::Object(props));
+        if !required.is_empty() {
+            out.insert("required".to_string(), json!(required));
+        }
+        if let Some(ap) = additional_props {
+            out.insert("additionalProperties".to_string(), ap);
+        }
+        Value::Object(out)
+    }
+
     fn signatures_to_object_schema(
         &self,
         members: &'a [TSSignature<'a>],
         visiting: &mut HashSet<&'a str>,
+        depth: usize,
     ) -> Value {
         let mut props = Map::new();
         let mut required = Vec::new();
@@ -501,10 +854,14 @@ impl<'a> SchemaInferCtx<'a> {
                     let Some(prop_name) = ps.key.name() else {
                         continue;
                     };
+                    let implicit_optional = ps
+                        .type_annotation
+                        .as_ref()
+                        .is_some_and(|ta| type_contains_undefined_or_void(&ta.type_annotation));
                     let mut prop_schema = ps
                         .type_annotation
                         .as_ref()
-                        .map(|ta| self.ts_type_to_schema(&ta.type_annotation, visiting))
+                        .map(|ta| self.ts_type_to_schema(&ta.type_annotation, visiting, depth + 1))
                         .unwrap_or_else(|| json!({}));
                     if let Some(doc) = extract_leading_jsdoc(self.source, ps.span().start as usize)
                         && let Some(obj) = prop_schema.as_object_mut()
@@ -512,15 +869,17 @@ impl<'a> SchemaInferCtx<'a> {
                         obj.insert("description".to_string(), json!(doc));
                     }
                     let key_str = prop_name.display().to_string();
-                    if !ps.optional {
+                    if !ps.optional && !implicit_optional {
                         required.push(key_str.clone());
                     }
                     props.insert(key_str, prop_schema);
                 }
                 TSSignature::TSIndexSignature(isig) => {
-                    additional_props = Some(
-                        self.ts_type_to_schema(&isig.type_annotation.type_annotation, visiting),
-                    );
+                    additional_props = Some(self.ts_type_to_schema(
+                        &isig.type_annotation.type_annotation,
+                        visiting,
+                        depth + 1,
+                    ));
                 }
                 _ => {}
             }
@@ -528,9 +887,7 @@ impl<'a> SchemaInferCtx<'a> {
 
         let mut out = Map::new();
         out.insert("type".to_string(), json!("object"));
-        if !props.is_empty() || additional_props.is_none() {
-            out.insert("properties".to_string(), Value::Object(props));
-        }
+        out.insert("properties".to_string(), Value::Object(props));
         if !required.is_empty() {
             out.insert("required".to_string(), json!(required));
         }
@@ -541,7 +898,7 @@ impl<'a> SchemaInferCtx<'a> {
     }
 }
 
-/// Extracts a `/** ... */` JSDoc comment immediately preceding `offset` in `source`.
+/// Extracts a `/** ... */` JSDoc comment immediately preceding `offset` in `source` (capped at 500 chars).
 fn extract_leading_jsdoc(source: &str, offset: usize) -> Option<String> {
     let prefix = source.get(..offset)?.trim_end();
     if !prefix.ends_with("*/") {
@@ -561,7 +918,9 @@ fn extract_leading_jsdoc(source: &str, offset: usize) -> Option<String> {
     if cleaned.is_empty() {
         None
     } else {
-        Some(cleaned.join(" "))
+        let joined = cleaned.join(" ");
+        let capped: String = joined.chars().take(500).collect();
+        Some(capped)
     }
 }
 

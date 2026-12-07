@@ -143,6 +143,7 @@ fn sample_profile(token: &str, access_exp: u64, refresh_exp: u64) -> ProfileCred
         refresh_expires_at: refresh_exp,
         scopes: vec!["account:read".to_string(), "functions:write".to_string()],
         created_at: 1_700_000_000,
+        device_name: None,
     }
 }
 

@@ -1,0 +1,16 @@
+{
+    "covers":  "a multi-line JSDoc with tags; tags are dropped",
+    "source":  "interface In {\n  /**\n   * The city to look up.\n   * Use the English name.\n   * @example \"Paris\"\n   */\n  city: string;\n}\nexport default async function handler(input: In) { return input.city }\n",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "city":  {
+                                                   "type":  "string",
+                                                   "description":  "The city to look up. Use the English name."
+                                               }
+                                  },
+                   "required":  [
+                                    "city"
+                                ]
+               }
+}

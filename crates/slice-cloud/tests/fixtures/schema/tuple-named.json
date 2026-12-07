@@ -1,0 +1,17 @@
+{
+    "covers":  "named tuple members",
+    "source":  "export default (i: [x: number, y: number]) =\u003e 0",
+    "schema":  {
+                   "type":  "array",
+                   "prefixItems":  [
+                                       {
+                                           "type":  "number"
+                                       },
+                                       {
+                                           "type":  "number"
+                                       }
+                                   ],
+                   "minItems":  2,
+                   "maxItems":  2
+               }
+}

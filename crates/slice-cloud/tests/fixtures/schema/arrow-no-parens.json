@@ -1,0 +1,5 @@
+{
+    "covers":  "an arrow without parentheses gives null",
+    "source":  "export default async input =\u003e input",
+    "schema":  null
+}

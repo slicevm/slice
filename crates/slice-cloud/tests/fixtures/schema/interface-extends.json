@@ -1,0 +1,49 @@
+{
+    "covers":  "interfaces with extends, a literal union with null, Array\u003c{...}\u003e",
+    "source":  "/** An order */\ninterface Order { id: number; status: \"open\" | \"shipped\" | null; items: Array\u003c{ sku: string; qty: number }\u003e }\ninterface Big extends Order { note?: string }\nexport default async (o: Big) =\u003e o.id;\n",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "id":  {
+                                                 "type":  "number"
+                                             },
+                                      "status":  {
+                                                     "type":  [
+                                                                  "string",
+                                                                  "null"
+                                                              ],
+                                                     "enum":  [
+                                                                  "open",
+                                                                  "shipped",
+                                                                  null
+                                                              ]
+                                                 },
+                                      "items":  {
+                                                    "type":  "array",
+                                                    "items":  {
+                                                                  "type":  "object",
+                                                                  "properties":  {
+                                                                                     "sku":  {
+                                                                                                 "type":  "string"
+                                                                                             },
+                                                                                     "qty":  {
+                                                                                                 "type":  "number"
+                                                                                             }
+                                                                                 },
+                                                                  "required":  [
+                                                                                   "sku",
+                                                                                   "qty"
+                                                                               ]
+                                                              }
+                                                },
+                                      "note":  {
+                                                   "type":  "string"
+                                               }
+                                  },
+                   "required":  [
+                                    "id",
+                                    "status",
+                                    "items"
+                                ]
+               }
+}

@@ -1,0 +1,15 @@
+{
+    "covers":  "an indented `export default` line counts",
+    "source":  "  export default (i: { a: string }) =\u003e 0",
+    "schema":  {
+                   "type":  "object",
+                   "properties":  {
+                                      "a":  {
+                                                "type":  "string"
+                                            }
+                                  },
+                   "required":  [
+                                    "a"
+                                ]
+               }
+}
