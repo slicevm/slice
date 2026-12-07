@@ -12,11 +12,8 @@ use oxc::parser::Parser;
 use oxc::span::{GetSpan, SourceType};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use slice_cas::{
-    bundle_function_entry_to_source, is_contract_export_default_line,
-    strip_typescript_and_normalize,
-};
-use slice_engine::{SliceIsolate, compile_source_to_bytecode};
+use slice_cas::{bundle_function_entry_to_source, is_contract_export_default_line};
+use slice_engine::{SandboxEvalOptions, SliceIsolate};
 use slice_sandbox::CapabilityToken;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -101,14 +98,8 @@ pub fn invoke_function_local(
     let ctx_lit = serde_json::to_string(&ctx_json).unwrap();
 
     let wrapper = format!(
-        "globalThis.__slice_fn_out = null;\nglobalThis.__slice_fn_err = null;\n(async () => {{\ntry {{\n{}\nconst __slice_res = await __slice_default(JSON.parse({}), JSON.parse({}));\nglobalThis.__slice_fn_out = JSON.stringify(__slice_res === undefined ? null : __slice_res);\n}} catch (__e) {{\nglobalThis.__slice_fn_err = String(__e && __e.stack ? __e.stack : __e);\n}}\n}})();\n",
+        "(async () => {{\ntry {{\n{}\nconst __slice_res = await __slice_default(JSON.parse({}), JSON.parse({}));\nconsole.log('__SLICE_FN_OUT__:' + JSON.stringify(__slice_res === undefined ? null : __slice_res));\n}} catch (__e) {{\nconsole.log('__SLICE_FN_ERR__:' + String(__e && __e.stack ? __e.stack : __e));\n}}\n}})();\n",
         rewritten, input_lit, ctx_lit
-    );
-
-    let normalized_js = strip_typescript_and_normalize(&wrapper, true);
-    let bytecode = compile_source_to_bytecode(&normalized_js);
-    let read_bc = compile_source_to_bytecode(
-        "globalThis.__slice_fn_err !== null ? ('__SLICE_FN_ERR__:' + globalThis.__slice_fn_err) : (globalThis.__slice_fn_out !== null ? globalThis.__slice_fn_out : 'null');",
     );
 
     let mut caps = CapabilityToken::pure_compute();
@@ -125,61 +116,69 @@ pub fn invoke_function_local(
     );
     isolate.set_wall_clock_limit_ms(Some(cfg.timeout_ms));
 
+    let opts = SandboxEvalOptions {
+        fuel: Some(cfg.fuel),
+        memory_bytes: Some(cfg.memory_kb.saturating_mul(1024)),
+        timeout_ms: Some(cfg.timeout_ms),
+        allow_net: cfg.allow_net.clone(),
+        ..Default::default()
+    };
+
     let started = Instant::now();
-    match isolate.execute_bytecode(&bytecode, None) {
-        Ok(metrics) => {
-            let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-            if metrics.return_value.starts_with("Uncaught ") {
-                Ok(LocalFunctionResult {
-                    ok: false,
-                    result: None,
-                    error: Some(metrics.return_value),
-                    logs: metrics.stdout,
-                    duration_ms,
-                    fuel_used: metrics.fuel_consumed,
-                    memory_used_bytes: metrics.memory_used_bytes,
-                })
-            } else {
-                let raw_out = isolate
-                    .execute_bytecode(&read_bc, None)
-                    .map(|m| m.return_value)
-                    .unwrap_or_else(|_| "null".to_string());
-                if let Some(err_msg) = raw_out.strip_prefix("__SLICE_FN_ERR__:") {
-                    Ok(LocalFunctionResult {
-                        ok: false,
-                        result: None,
-                        error: Some(err_msg.to_string()),
-                        logs: metrics.stdout,
-                        duration_ms,
-                        fuel_used: metrics.fuel_consumed,
-                        memory_used_bytes: metrics.memory_used_bytes,
-                    })
-                } else {
-                    let result_val = serde_json::from_str::<Value>(&raw_out).unwrap_or(Value::Null);
-                    Ok(LocalFunctionResult {
-                        ok: true,
-                        result: Some(result_val),
-                        error: None,
-                        logs: metrics.stdout,
-                        duration_ms,
-                        fuel_used: metrics.fuel_consumed,
-                        memory_used_bytes: metrics.memory_used_bytes,
-                    })
-                }
-            }
+    let outcome = isolate.eval_sandbox(&wrapper, opts);
+    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    let mut user_logs = Vec::with_capacity(outcome.stdout.len());
+    let mut fn_out: Option<String> = None;
+    let mut fn_err: Option<String> = None;
+    for line in outcome.stdout {
+        if let Some(rest) = line.strip_prefix("__SLICE_FN_OUT__:") {
+            fn_out = Some(rest.to_string());
+        } else if let Some(rest) = line.strip_prefix("__SLICE_FN_ERR__:") {
+            fn_err = Some(rest.to_string());
+        } else {
+            user_logs.push(line);
         }
-        Err(violation) => {
-            let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-            Ok(LocalFunctionResult {
-                ok: false,
-                result: None,
-                error: Some(isolate.format_violation(&violation)),
-                logs: isolate.safe_stdout(),
-                duration_ms,
-                fuel_used: isolate.compartment.fuel_consumed,
-                memory_used_bytes: isolate.compartment.memory_used_bytes,
-            })
-        }
+    }
+
+    if !outcome.ok {
+        let err_msg = outcome
+            .error
+            .or(outcome.violation)
+            .unwrap_or_else(|| "function execution failed".to_string());
+        Ok(LocalFunctionResult {
+            ok: false,
+            result: None,
+            error: Some(err_msg),
+            logs: user_logs,
+            duration_ms,
+            fuel_used: outcome.fuel_used,
+            memory_used_bytes: outcome.memory_used_bytes,
+        })
+    } else if let Some(err_msg) = fn_err {
+        Ok(LocalFunctionResult {
+            ok: false,
+            result: None,
+            error: Some(err_msg),
+            logs: user_logs,
+            duration_ms,
+            fuel_used: outcome.fuel_used,
+            memory_used_bytes: outcome.memory_used_bytes,
+        })
+    } else {
+        let result_val = fn_out
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or(Value::Null);
+        Ok(LocalFunctionResult {
+            ok: true,
+            result: Some(result_val),
+            error: None,
+            logs: user_logs,
+            duration_ms,
+            fuel_used: outcome.fuel_used,
+            memory_used_bytes: outcome.memory_used_bytes,
+        })
     }
 }
 

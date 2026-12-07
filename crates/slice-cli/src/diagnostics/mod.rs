@@ -1,5 +1,7 @@
 pub(crate) mod doctor_and_bench;
 pub(crate) mod mcp;
+#[cfg(feature = "cloud")]
+pub(crate) mod mcp_functions;
 pub(crate) mod repl;
 
 pub(crate) use doctor_and_bench::{cmd_doctor, cmd_microvm_bench, cmd_verify_security};

@@ -26,10 +26,10 @@ Modern JS runtimes were built to run trusted code in long-lived processes. When 
 
 **Slice removes that tax.** Built from scratch in 100% safe-boundary Rust, Slice combines sub-microsecond isolate boot, deterministic resource cages, and instant copy-on-write state rollbacks into a single ~7 MB binary.
 
-| Capability | Slice (`v0.15.5`) | Bun / Deno / Node.js | Containers / MicroVMs |
+| Capability | Slice (`v0.15.5`, Linux `x86_64` Docker) | Bun / Deno / Node.js | Containers / MicroVMs |
 | :--- | :--- | :--- | :--- |
-| **Cold Start Latency** | **`0.90 us` P50** (`1.70 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
-| **1,000-Tenant Density** | **`1.21 ms` total (`8.50 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
+| **Cold Start Latency** | **`0.88 us` P50** (`1.61 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
+| **1,000-Tenant Density** | **`1.08 ms` total (`8.38 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
 | **Zero-Trust Sandbox** | Built-in SES + OCap + Fuel/Heap Cage | Process / flag-level | External hypervisor |
 | **State Rollbacks** | **`< 5 us` CoW VFS + KV snapshots** | Not built-in | Slow disk/VM snapshots |
 | **Secret Leak Defense** | **Streaming Egress DLP** (raw/hex/B64) | External proxy required | External proxy required |
@@ -46,7 +46,7 @@ Give LLMs a real TypeScript runtime without risking your host or secrets. Fork m
 Run customer-authored TypeScript hooks, webhooks, and automations in-process with zero ambient authority. Every tenant gets an attenuated `CapabilityToken` (`allow_read`, `allow_write`, `allow_net`, `allow_env`, `allow_exec`), DNS-rebinding & cloud-metadata SSRF blocking, and zero cross-tenant state leakage across pooled `--warm` executions.
 
 ### 3. High-Throughput Edge Services & Single-Binary Deploys
-Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`165,650 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
+Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`173,242 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
 
 ---
 
@@ -84,9 +84,28 @@ slice run ./app.cas --warm --metrics
 slice compile . -o ./my-app
 ```
 
-### Run Hosted on Slice Cloud (`slicevm.com`)
+### Deploy to Slice Cloud (`slicevm.com`)
 
-Want the same microsecond cold starts, zero-trust isolation, and `< 5 us` state rollbacks without managing servers? Deploy your Slice apps, AI agent sandboxes, and multi-tenant edge workloads directly on our hosted cloud at **[slicevm.com](https://slicevm.com)** -- same `.cas` bundles, same `slice.toml` security policies, zero infrastructure ops.
+Deploy TypeScript functions and hosted MCP servers directly from your terminal with **`slice cloud`** -- using the same `slice.toml` security policies and zero-cost local tooling:
+
+```bash
+# Scaffold a Slice Cloud function + MCP server project
+slice init my-cloud-app --template=cloud && cd my-cloud-app
+
+# Test your functions locally as MCP tools (same schemas & annotations as Slice Cloud)
+slice mcp --functions --server reports --watch
+
+# Authenticate (browser PKCE, or --device over SSH/headless) and deploy
+slice cloud login
+slice cloud deploy --dry-run
+slice cloud deploy
+
+# Mint a scoped CI deploy key and deploy non-interactively
+slice cloud keys create github-ci --deploy
+SLICE_API_KEY="$SLICE_DEPLOY_KEY" slice cloud deploy --yes
+```
+
+See **[Chapter 10: Slice Cloud from the CLI](./docs/general/10_slice_cloud_cli.md)** for full `[cloud.*]` manifest, plan/apply, `slice cloud mcp proxy`, and CI documentation.
 
 ---
 
@@ -204,11 +223,23 @@ Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `
 Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`2417866`, `2026-12-04T20:07:36Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.5_20261204_200736Z_2417866.md`](./tests/reports/bench_v0.15.5_20261204_200736Z_2417866.md)).
 <!-- BENCHMARK_SUMMARY_END -->
 
-Reproduce the full Linux `x86_64` Docker benchmark suite on your own hardware:
+Reproduce the Linux `x86_64` numbers on your own hardware with Docker (about 5-8 minutes including image build; leaves your working tree clean apart from the generated report):
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\run_benchmarks.ps1
+```bash
+git clone https://github.com/slicevm/slice && cd slice
+docker build -f tests/Dockerfile -t slice-real-stack-bench .
+docker run --rm -v "$PWD/tests/reports:/app/tests/reports" slice-real-stack-bench
+# Report written to: tests/reports/latest.md
 ```
+
+Quick check of the isolate cold-start, 1,000-tenant swarm, and active I/O backend (`slice doctor` reports whether Docker's seccomp profile allows `io_uring` or uses the fallback backend):
+
+```bash
+docker run --rm slice-real-stack-bench /app/target/release/slice microvm-bench --tenants=1000
+docker run --rm slice-real-stack-bench /app/target/release/slice doctor
+```
+
+Maintainers regenerating the published report and synced doc tables: `./scripts/run_benchmarks.sh` (Linux / macOS) or `powershell -ExecutionPolicy Bypass -File .\scripts\run_benchmarks.ps1` (Windows, also adds the Windows host column). Comparison runtime versions in `tests/Dockerfile` are pinned via `ARG`s (`NODE_VERSION`, `BUN_VERSION`, `DENO_VERSION`); pass `--build-arg NODE_VERSION=latest` etc. to benchmark floating releases.
 
 ---
 
@@ -216,7 +247,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_benchmarks.ps1
 
 | Command | Purpose |
 | :--- | :--- |
-| `slice init [dir]` | Scaffold a TypeScript edge service or SvelteKit 3 app (`--template=sveltekit`). |
+| `slice init [dir]` | Scaffold a TypeScript edge service, Slice Cloud project (`--template=cloud`), or SvelteKit 3 app (`--template=sveltekit`). |
+| `slice cloud <cmd>` | Sign in, deploy `[cloud.*]` functions & hosted MCP servers, manage scoped API keys, or run `mcp proxy`. |
 | `slice run [target]` | Run a `.ts`/`.js`/`.tsx` file, folder, `.cas` bundle, stdin (`-`), or inline code (`-e` / `-p`). |
 | `slice check <target>` | Parse and syntax-check TypeScript or JavaScript without executing (`--check` / `-c`). |
 | `slice test [target]` | Run `*.test.ts` / `*.spec.ts` suites with `< 5 us` per-test VFS+KV rollback (`--watch`). |
@@ -224,7 +256,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_benchmarks.ps1
 | `slice pack <in> <out.cas>` | Bundle a project and `node_modules` into a precompiled zero-`stat()` `.cas` archive. |
 | `slice compile <in> -o <bin>` | Compile an application and `.cas` archive into a standalone native binary. |
 | `slice inspect <target>` | Disassemble bytecode (`SLICEBC` / `SLICESNP`) and inspect `.cas` module tables. |
-| `slice mcp` | Start the built-in JSON-RPC 2.0 Model Context Protocol server over stdio. |
+| `slice mcp` | Start the built-in JSON-RPC 2.0 Model Context Protocol server over stdio (`--functions` for local `[cloud.*]` parity). |
 | `slice repl` | Start an interactive SES-locked TypeScript/JavaScript shell. |
 | `slice doctor` / `slice info` | Inspect host kernel `io_uring`/`IOCP` rings, hardware isolation, and runtime build info. |
 | `slice verify-security` | Run the 6-vector OCap, SES prototype lockdown, bridge-integrity, and CPU fuel containment checks. |

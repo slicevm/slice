@@ -159,6 +159,11 @@ fn parse_mcp_sandbox_eval_options(args: &serde_json::Value) -> slice_engine::San
 
 pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
     let mut smoke_test = false;
+    let mut functions_mode = false;
+    let mut functions_only = false;
+    let mut watch_mode = false;
+    let mut server_name: Option<String> = None;
+    let mut manifest_path: Option<std::path::PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--" {
@@ -170,6 +175,23 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
         let arg = &args[i];
         if arg == "--smoke-test" {
             smoke_test = true;
+        } else if arg == "--functions" {
+            functions_mode = true;
+        } else if arg == "--functions-only" {
+            functions_only = true;
+            functions_mode = true;
+        } else if arg == "--watch" {
+            watch_mode = true;
+        } else if let Some(s) = arg.strip_prefix("--server=") {
+            server_name = Some(s.to_string());
+        } else if arg == "--server" && i + 1 < args.len() {
+            server_name = Some(args[i + 1].clone());
+            i += 1;
+        } else if let Some(m) = arg.strip_prefix("--manifest=") {
+            manifest_path = Some(std::path::PathBuf::from(m));
+        } else if arg == "--manifest" && i + 1 < args.len() {
+            manifest_path = Some(std::path::PathBuf::from(&args[i + 1]));
+            i += 1;
         } else if arg.starts_with('-') && !crate::config::is_known_slice_runtime_flag(arg) {
             anyhow::bail!("Unknown option for 'slice mcp': {}", arg);
         } else if !arg.starts_with('-') {
@@ -178,6 +200,15 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
         i += 1;
     }
     let exec_cfg = ResolvedExecutionConfig::from_cli_args(args)?;
+
+    #[cfg(not(feature = "cloud"))]
+    if functions_mode {
+        anyhow::bail!(
+            "'slice mcp --functions' requires the 'cloud' feature (rebuild without --no-default-features)"
+        );
+    }
+    #[cfg(not(feature = "cloud"))]
+    let _ = (functions_only, watch_mode, &server_name, &manifest_path);
 
     SliceIsolate::prewarm_boa_pool(2);
     let mut isolate = SliceIsolate::spawn(
@@ -193,6 +224,31 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
     }
 
     let artifacts_dir = exec_cfg.artifacts_dir;
+
+    #[cfg(feature = "cloud")]
+    if smoke_test && functions_mode {
+        return run_mcp_functions_smoke_test(
+            &mut isolate,
+            artifacts_dir.as_deref(),
+            manifest_path.as_deref(),
+            server_name.as_deref(),
+            functions_only,
+            watch_mode,
+        );
+    }
+
+    #[cfg(feature = "cloud")]
+    let mut fn_registry = if functions_mode {
+        let mpath = manifest_path.unwrap_or_else(|| std::path::PathBuf::from("slice.toml"));
+        Some(super::mcp_functions::LocalMcpFunctionsRegistry::load(
+            &mpath,
+            server_name.as_deref(),
+            functions_only,
+            watch_mode,
+        )?)
+    } else {
+        None
+    };
     if smoke_test {
         let requests = [
             concat!(
@@ -289,15 +345,35 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
                         continue;
                     }
                 };
-                if !line_str.is_empty()
-                    && let Some(resp_json) = handle_mcp_jsonrpc_line_with_artifacts_dir(
+                #[cfg(feature = "cloud")]
+                if let Some(reg) = fn_registry.as_mut()
+                    && reg.watch
+                    && reg.reload_if_changed().unwrap_or(false)
+                {
+                    writeln!(
+                        stdout,
+                        r#"{{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}}"#
+                    )?;
+                    stdout.flush()?;
+                }
+                if !line_str.is_empty() {
+                    #[cfg(feature = "cloud")]
+                    let resp_opt = handle_mcp_jsonrpc_line_full(
                         line_str,
                         &mut isolate,
                         artifacts_dir.as_deref(),
-                    )
-                {
-                    writeln!(stdout, "{}", resp_json)?;
-                    stdout.flush()?;
+                        fn_registry.as_ref(),
+                    );
+                    #[cfg(not(feature = "cloud"))]
+                    let resp_opt = handle_mcp_jsonrpc_line_with_artifacts_dir(
+                        line_str,
+                        &mut isolate,
+                        artifacts_dir.as_deref(),
+                    );
+                    if let Some(resp_json) = resp_opt {
+                        writeln!(stdout, "{}", resp_json)?;
+                        stdout.flush()?;
+                    }
                 }
             }
         }
@@ -377,6 +453,32 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
     isolate: &mut SliceIsolate,
     artifacts_dir: Option<&Path>,
 ) -> Option<String> {
+    #[cfg(feature = "cloud")]
+    {
+        handle_mcp_jsonrpc_line_full(line, isolate, artifacts_dir, None)
+    }
+    #[cfg(not(feature = "cloud"))]
+    {
+        handle_mcp_jsonrpc_line_impl(line, isolate, artifacts_dir)
+    }
+}
+
+#[cfg(feature = "cloud")]
+pub(crate) fn handle_mcp_jsonrpc_line_full(
+    line: &str,
+    isolate: &mut SliceIsolate,
+    artifacts_dir: Option<&Path>,
+    fn_registry: Option<&super::mcp_functions::LocalMcpFunctionsRegistry>,
+) -> Option<String> {
+    handle_mcp_jsonrpc_line_impl(line, isolate, artifacts_dir, fn_registry)
+}
+
+fn handle_mcp_jsonrpc_line_impl(
+    line: &str,
+    isolate: &mut SliceIsolate,
+    artifacts_dir: Option<&Path>,
+    #[cfg(feature = "cloud")] fn_registry: Option<&super::mcp_functions::LocalMcpFunctionsRegistry>,
+) -> Option<String> {
     if line.len() > MAX_MCP_LINE_BYTES {
         return Some(
             serde_json::json!({
@@ -411,18 +513,28 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
     }
 
     let result = match method {
-        "initialize" => serde_json::json!({
-            "protocolVersion": "2024-11-05",
-            "serverInfo": {
-                "name": "slice-nexusjs-mcp",
-                "version": env!("CARGO_PKG_VERSION")
-            },
-            "capabilities": {
-                "tools": {},
-                "resources": {}
-            },
-            "instructions": build_mcp_instructions(isolate)
-        }),
+        "initialize" => {
+            #[cfg(feature = "cloud")]
+            let tools_cap = if fn_registry.is_some_and(|r| r.watch) {
+                serde_json::json!({ "listChanged": true })
+            } else {
+                serde_json::json!({})
+            };
+            #[cfg(not(feature = "cloud"))]
+            let tools_cap = serde_json::json!({});
+            serde_json::json!({
+                "protocolVersion": "2024-11-05",
+                "serverInfo": {
+                    "name": "slice-nexusjs-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "capabilities": {
+                    "tools": tools_cap,
+                    "resources": {}
+                },
+                "instructions": build_mcp_instructions(isolate)
+            })
+        }
         "ping" => serde_json::json!({}),
         "resources/list" => serde_json::json!({
             "resources": [
@@ -473,8 +585,16 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
                 }
             }
         }
-        "tools/list" => serde_json::json!({
-            "tools": [
+        "tools/list" => {
+            #[cfg_attr(not(feature = "cloud"), allow(unused_mut))]
+            let mut tools_list: Vec<serde_json::Value> = {
+                #[cfg(feature = "cloud")]
+                let include_builtins = !fn_registry.is_some_and(|r| r.functions_only);
+                #[cfg(not(feature = "cloud"))]
+                let include_builtins = true;
+
+                if include_builtins {
+                    serde_json::json!([
                 {
                     "name": "slice_eval_ts",
                     "description": "Run TypeScript or JavaScript in an isolated sandbox with Node built-ins, Web APIs, top-level await, and deny-by-default permissions. Returns the last expression value, captured stdout, and optional /artifacts files.",
@@ -539,8 +659,20 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
                         "required": ["action"]
                     }
                 }
-            ]
-        }),
+            ])
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            };
+            #[cfg(feature = "cloud")]
+            if let Some(reg) = fn_registry {
+                tools_list.extend(reg.mcp_tool_descriptors());
+            }
+            serde_json::json!({ "tools": tools_list })
+        }
         "tools/call" => {
             let params = parsed
                 .get("params")
@@ -551,6 +683,30 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
                 .get("arguments")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
+
+            #[cfg(feature = "cloud")]
+            if let Some(reg) = fn_registry {
+                if let Some(fn_result) = reg.call_tool(tool_name, &args, isolate) {
+                    return Some(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": fn_result
+                        })
+                        .to_string(),
+                    );
+                }
+                if reg.functions_only {
+                    return Some(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32601, "message": format!("Unknown MCP tool: {}", tool_name) }
+                        })
+                        .to_string(),
+                    );
+                }
+            }
 
             match tool_name {
                 "slice_eval_ts" => {
@@ -759,4 +915,120 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
         })
         .to_string(),
     )
+}
+
+#[cfg(feature = "cloud")]
+fn run_mcp_functions_smoke_test(
+    isolate: &mut SliceIsolate,
+    artifacts_dir: Option<&Path>,
+    manifest_opt: Option<&Path>,
+    server_name: Option<&str>,
+    functions_only: bool,
+    watch: bool,
+) -> Result<()> {
+    let mut temp_dir: Option<std::path::PathBuf> = None;
+    let effective_manifest = match manifest_opt {
+        Some(p) => p.to_path_buf(),
+        None if Path::new("slice.toml").exists() => std::path::PathBuf::from("slice.toml"),
+        None => {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "slice_mcp_fn_smoke_{}_{}",
+                std::process::id(),
+                nanos
+            ));
+            std::fs::create_dir_all(dir.join("src"))?;
+            std::fs::write(
+                dir.join("src").join("add.ts"),
+                "export default function add(input: { a: number; b: number }) { return { sum: input.a + input.b }; }\n",
+            )?;
+            std::fs::write(
+                dir.join("slice.toml"),
+                "[cloud.functions.add]\nentry = \"./src/add.ts\"\ndescription = \"Add two numbers\"\n",
+            )?;
+            let m = dir.join("slice.toml");
+            temp_dir = Some(dir);
+            m
+        }
+    };
+
+    let reg = super::mcp_functions::LocalMcpFunctionsRegistry::load(
+        &effective_manifest,
+        server_name,
+        functions_only,
+        watch,
+    )?;
+
+    let first_tool = reg
+        .tools
+        .keys()
+        .next()
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("MCP --functions smoke test found no tools"))?;
+
+    let init_req = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"slice-smoke-fn","version":""#,
+        env!("CARGO_PKG_VERSION"),
+        r#""}}}"#
+    );
+    let list_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
+    let call_ok_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": { "name": first_tool, "arguments": { "a": 19, "b": 23 } }
+    })
+    .to_string();
+    let call_bad_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": { "name": first_tool, "arguments": { "a": "not-a-number" } }
+    })
+    .to_string();
+
+    println!("=========================================================================");
+    println!("  SLICE MCP --functions LOCAL PARITY SMOKE TEST");
+    println!("=========================================================================");
+
+    for (idx, req) in [init_req, list_req].iter().enumerate() {
+        let Some(resp) = handle_mcp_jsonrpc_line_full(req, isolate, artifacts_dir, Some(&reg))
+        else {
+            anyhow::bail!(
+                "MCP --functions smoke request #{} produced no response",
+                idx + 1
+            );
+        };
+        println!("  -> {}", resp);
+        if idx == 1 && !resp.contains(&first_tool) {
+            anyhow::bail!("tools/list did not include '{}'", first_tool);
+        }
+    }
+
+    if temp_dir.is_some() {
+        let resp_ok =
+            handle_mcp_jsonrpc_line_full(&call_ok_req, isolate, artifacts_dir, Some(&reg))
+                .ok_or_else(|| anyhow::anyhow!("call_ok produced no response"))?;
+        println!("  -> {}", resp_ok);
+        if !resp_ok.contains("42") || resp_ok.contains("\"isError\":true") {
+            anyhow::bail!("MCP --functions smoke call_ok failed: {}", resp_ok);
+        }
+
+        let resp_bad =
+            handle_mcp_jsonrpc_line_full(&call_bad_req, isolate, artifacts_dir, Some(&reg))
+                .ok_or_else(|| anyhow::anyhow!("call_bad produced no response"))?;
+        println!("  -> {}", resp_bad);
+        if !resp_bad.contains("\"isError\":true") {
+            anyhow::bail!("MCP --functions smoke schema check failed: {}", resp_bad);
+        }
+    }
+
+    println!("=========================================================================");
+    if let Some(d) = temp_dir {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    Ok(())
 }

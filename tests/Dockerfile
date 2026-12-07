@@ -21,18 +21,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gawk \
     && rm -rf /var/lib/apt/lists/*
 
-# 1. Install the ABSOLUTE LATEST official release of Node.js directly from nodejs.org/dist/index.json
-RUN NODE_LATEST=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '.[0].version') \
-    && echo "Installing latest Node.js: ${NODE_LATEST}" \
-    && curl -fsSL "https://nodejs.org/dist/${NODE_LATEST}/node-${NODE_LATEST}-linux-x64.tar.xz" \
+# Comparison runtime versions pinned by default for reproducible benchmarks.
+# Override any build arg with `latest` (e.g. `--build-arg NODE_VERSION=latest`) to float.
+ARG NODE_VERSION=v22.15.0
+ARG BUN_VERSION=1.4.5
+ARG DENO_VERSION=2.9.8
+
+# 1. Install pinned Node.js LTS (or latest LTS when NODE_VERSION=latest)
+RUN if [ "${NODE_VERSION}" = "latest" ]; then \
+        NODE_VER=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false)][0].version'); \
+    else \
+        NODE_VER="${NODE_VERSION}"; \
+    fi \
+    && echo "Installing Node.js: ${NODE_VER}" \
+    && curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-x64.tar.xz" \
        | tar -xJ --strip-components=1 -C /usr/local
 
-# 2. Install the ABSOLUTE LATEST official release of Bun
-RUN curl -fsSL https://bun.sh/install | bash
+# 2. Install pinned Bun (or latest when BUN_VERSION=latest)
+RUN if [ "${BUN_VERSION}" = "latest" ]; then \
+        curl -fsSL https://bun.sh/install | bash; \
+    else \
+        curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"; \
+    fi
 ENV PATH="/root/.bun/bin:${PATH}"
 
-# 3. Install the ABSOLUTE LATEST official release of Deno
-RUN curl -fsSL https://deno.land/install.sh | sh
+# 3. Install pinned Deno (or latest when DENO_VERSION=latest)
+RUN if [ "${DENO_VERSION}" = "latest" ]; then \
+        curl -fsSL https://deno.land/install.sh | sh; \
+    else \
+        curl -fsSL https://deno.land/install.sh | sh -s "v${DENO_VERSION}"; \
+    fi
 ENV PATH="/root/.deno/bin:${PATH}"
 
 WORKDIR /app

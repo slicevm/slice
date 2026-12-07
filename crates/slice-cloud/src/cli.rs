@@ -407,29 +407,8 @@ pub fn main(args: &[String]) -> i32 {
         "whoami" => crate::auth::cmd_whoami(&rest[1..], &flags, &mode),
         "deploy" => crate::deploy::cmd_deploy(&rest[1..], &flags, &mode),
         "fn" => crate::deploy::cmd_fn(&rest[1..], &flags, &mode),
-        "mcp" | "keys" => {
-            // Reject unknown flags consistently even for subcommands arriving in Wave 3.
-            for arg in &rest[1..] {
-                if arg.starts_with('-') {
-                    return {
-                        let err = CloudError::usage(format!(
-                            "unknown flag '{}' for 'slice cloud {}'; run 'slice cloud help'",
-                            arg, subcmd
-                        ));
-                        mode.emit_error(&err);
-                        err.exit_code.as_i32()
-                    };
-                }
-            }
-            Err(CloudError::new(
-                "not_implemented",
-                format!(
-                    "'slice cloud {}' is scheduled for the next v0.16.0 wave",
-                    subcmd
-                ),
-                ExitCode::Unexpected,
-            ))
-        }
+        "mcp" => crate::mcp::cmd_mcp(&rest[1..], &flags, &mode),
+        "keys" => crate::keys::cmd_keys(&rest[1..], &flags, &mode),
         other => Err(CloudError::usage(format!(
             "unknown slice cloud subcommand '{}'; run 'slice cloud help' for available commands",
             other

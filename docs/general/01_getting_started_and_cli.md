@@ -633,7 +633,12 @@ Starts the built-in **JSON-RPC 2.0 Model Context Protocol (`2024-11-05`)** serve
 | `--allow-exec=<binary>` | Grant `ExecCap` binary execution authority to the MCP host compartment. |
 | `--audit-egress=<secret\|auto>` / `--audit-egress-file=<path>` | Block raw, Base64, or Base64URL exfiltration of secrets across all MCP tool calls. |
 | `--no-checkpoints` / `--max-checkpoints=<N>` | Configure guest checkpoint limits for `slice_eval_ts` calls. |
-| `--smoke-test` | Run a 6-step JSON-RPC 2.0 self-test (`initialize`, `tools/list`, `slice_eval_ts`, `slice_kv_set`, `slice_kv_get`, `slice_checkpoint`) and exit. |
+| `--functions` | Expose `[cloud.functions.*]` (or `[cloud.mcp.<name>.tools.*]` with `--server <name>`) from `slice.toml` as local MCP tools with inferred JSON Schema validation and fresh-isolate execution. |
+| `--server=<name>` | Expose only the tools defined under `[cloud.mcp.<name>.tools.*]` with their annotations (`readOnlyHint`, `destructiveHint`). |
+| `--manifest=<path>` | Path to `slice.toml` when using `--functions` (default: `./slice.toml`). |
+| `--functions-only` | Omit built-in `slice_eval_ts` / KV / checkpoint tools and expose only `[cloud.*]` function tools. |
+| `--watch` | Re-bundle local function tools on file change and emit `notifications/tools/list_changed`. |
+| `--smoke-test` | Run a JSON-RPC 2.0 self-test (combine with `--functions` to smoke-test local cloud function tools) and exit. |
 
 ---
 
@@ -665,3 +670,8 @@ Spawns `N` isolated tenant compartments (`default: 1000`) in a single process an
 
 ### 7.14 `slice info` (or `slice --version` / `slice -v`)
 Prints the Slice version, host OS/architecture, active I/O completion engine, CAS version, compiler pipeline, and security architecture summary.
+
+---
+
+### 7.15 `slice cloud <signup|login|logout|whoami|deploy|fn|mcp|keys|help> [flags]`
+Manages your **Slice Cloud (`slicevm.com`)** account, functions, hosted MCP servers, and scoped CI API keys directly from the terminal. Supports `--json`, `--yes`, `--non-interactive`, `--profile <name>`, and `SLICE_API_KEY`. See **[Chapter 10: Slice Cloud from the CLI](./10_slice_cloud_cli.md)** for the full reference.
