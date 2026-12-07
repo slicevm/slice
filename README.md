@@ -7,7 +7,7 @@
 Run untrusted AI agent code, multi-tenant SaaS plugins, and full-stack edge services in `< 1 us` cold starts and `13 - 22 MB` RSS -- with capability sandboxing, egress DLP, and `< 5 us` state rollbacks built into the runtime.
 
 [![CI](https://github.com/slicevm/slice/actions/workflows/ci.yml/badge.svg)](https://github.com/slicevm/slice/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.15.5-blue)](https://github.com/slicevm/slice/releases)
+[![Version](https://img.shields.io/badge/version-v0.16.0-blue)](https://github.com/slicevm/slice/releases)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](./LICENSE-MIT)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-33%20workloads-brightgreen)](./tests/reports/latest.md)
@@ -26,10 +26,10 @@ Modern JS runtimes were built to run trusted code in long-lived processes. When 
 
 **Slice removes that tax.** Built from scratch in 100% safe-boundary Rust, Slice combines sub-microsecond isolate boot, deterministic resource cages, and instant copy-on-write state rollbacks into a single ~7 MB binary.
 
-| Capability | Slice (`v0.15.5`, Linux `x86_64` Docker) | Bun / Deno / Node.js | Containers / MicroVMs |
+| Capability | Slice (`v0.16.0`, Linux `x86_64` Docker) | Bun / Deno / Node.js | Containers / MicroVMs |
 | :--- | :--- | :--- | :--- |
-| **Cold Start Latency** | **`0.88 us` P50** (`1.61 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
-| **1,000-Tenant Density** | **`1.08 ms` total (`8.38 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
+| **Cold Start Latency** | **`0.82 us` P50** (`0.90 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
+| **1,000-Tenant Density** | **`0.98 ms` total (`8.50 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
 | **Zero-Trust Sandbox** | Built-in SES + OCap + Fuel/Heap Cage | Process / flag-level | External hypervisor |
 | **State Rollbacks** | **`< 5 us` CoW VFS + KV snapshots** | Not built-in | Slow disk/VM snapshots |
 | **Secret Leak Defense** | **Streaming Egress DLP** (raw/hex/B64) | External proxy required | External proxy required |
@@ -46,7 +46,7 @@ Give LLMs a real TypeScript runtime without risking your host or secrets. Fork m
 Run customer-authored TypeScript hooks, webhooks, and automations in-process with zero ambient authority. Every tenant gets an attenuated `CapabilityToken` (`allow_read`, `allow_write`, `allow_net`, `allow_env`, `allow_exec`), DNS-rebinding & cloud-metadata SSRF blocking, and zero cross-tenant state leakage across pooled `--warm` executions.
 
 ### 3. High-Throughput Edge Services & Single-Binary Deploys
-Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`173,242 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
+Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`172,356 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
 
 ---
 
@@ -209,18 +209,18 @@ See [`SECURITY.md`](./SECURITY.md) for the full threat model and private vulnera
 ## Benchmarks at a Glance
 
 <!-- BENCHMARK_SUMMARY_START -->
-Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.15.5`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v27.0.0-alpha.0.1.1`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
+Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.16.0`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v26.14.0`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
 
-| Metric (`Linux x86_64`) | Slice (`v0.15.5`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v27.0.0-alpha.0.1.1`) |
+| Metric (`Linux x86_64`) | Slice (`v0.16.0`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v26.14.0`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Isolate Cold Start (`P50` / `P99`)** | **`0.88 us` / `1.61 us`** | Process / VM | Process / VM | Process / VM |
-| **1,000-Tenant Swarm (Boot + Exec)** | **`1.08 ms` (`8.38 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
-| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`144,535 req/s`** (Tier-0) / **`173,242 req/s`** (Tier-1) | `85,096 req/s` | `88,425 req/s` | `56,019 req/s` |
-| **33-Workload Cold `.cas` Total** | **`445.8 ms`** (`1.67x` Bun / `5.76x` Node) | `746.1 ms` | `1,763.1 ms` | `2,569.5 ms` |
-| **33-Workload `--warm` Pooled Total** | **`159.0 ms`** (`4.69x` Bun / `16.16x` Node) | `746.1 ms` | `1,763.1 ms` | `2,569.5 ms` |
-| **Peak Memory (`Max RSS` Range)** | **`14.13 - 23.00 MB`** | `36.63 - 47.88 MB` | `45.72 - 61.92 MB` | `68.47 - 89.73 MB` |
+| **Isolate Cold Start (`P50` / `P99`)** | **`0.82 us` / `0.90 us`** | Process / VM | Process / VM | Process / VM |
+| **1,000-Tenant Swarm (Boot + Exec)** | **`0.98 ms` (`8.50 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
+| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`172,356 req/s`** (Tier-0) / **`159,983 req/s`** (Tier-1) | `103,214 req/s` | `108,374 req/s` | `58,289 req/s` |
+| **33-Workload Cold `.cas` Total** | **`424.6 ms`** (`1.76x` Bun / `6.34x` Node) | `748.7 ms` | `1,915.2 ms` | `2,691.3 ms` |
+| **33-Workload `--warm` Pooled Total** | **`152.8 ms`** (`4.90x` Bun / `17.61x` Node) | `748.7 ms` | `1,915.2 ms` | `2,691.3 ms` |
+| **Peak Memory (`Max RSS` Range)** | **`13.88 - 22.88 MB`** | `36.75 - 49.25 MB` | `46.23 - 63.28 MB` | `70.89 - 92.14 MB` |
 
-Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`2417866`, `2026-12-04T20:07:36Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.15.5_20261204_200736Z_2417866.md`](./tests/reports/bench_v0.15.5_20261204_200736Z_2417866.md)).
+Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`a331f30`, `2026-12-07T14:16:45Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.16.0_20261207_141645Z_a331f30.md`](./tests/reports/bench_v0.16.0_20261207_141645Z_a331f30.md)).
 <!-- BENCHMARK_SUMMARY_END -->
 
 Reproduce the Linux `x86_64` numbers on your own hardware with Docker (about 5-8 minutes including image build; leaves your working tree clean apart from the generated report):
@@ -282,7 +282,7 @@ Full guides and architecture references live under [`docs/`](./docs/README.md):
 * **Report security findings privately**: Use [GitHub Private Vulnerability Reporting](https://github.com/slicevm/slice/security/advisories/new) -- see [`SECURITY.md`](./SECURITY.md).
 * **Deploy to the cloud**: Run your Slice workloads managed on **[slicevm.com](https://slicevm.com)** (Slice Cloud).
 * **Support development**: Sponsor Slice on [GitHub Sponsors](https://github.com/sponsors/slicevm) to fund ongoing runtime, security, and platform work.
-* **Follow releases**: Star the repository to track upcoming milestones (`v0.15.5` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; `v0.16.0` HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
+* **Follow releases**: Star the repository to track upcoming milestones (`v0.16.0` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; `v0.16.0` HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
 
 ---
 

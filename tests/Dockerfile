@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Comparison runtime versions pinned by default for reproducible benchmarks.
 # Override any build arg with `latest` (e.g. `--build-arg NODE_VERSION=latest`) to float.
-ARG NODE_VERSION=v22.15.0
+ARG NODE_VERSION=v26.14.0
 ARG BUN_VERSION=1.4.5
 ARG DENO_VERSION=2.9.8
 

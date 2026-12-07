@@ -10,8 +10,8 @@ Security updates are applied to the latest release series on `main`:
 
 | Version | Supported |
 | :--- | :--- |
-| `0.15.x` (Current) | Yes |
-| `< 0.15.0` | No (Upgrade to `>= 0.15.0`) |
+| `0.16.x` (Current) | Yes |
+| `< 0.16.0` | No (Upgrade to `>= 0.16.0`) |
 
 ---
 
