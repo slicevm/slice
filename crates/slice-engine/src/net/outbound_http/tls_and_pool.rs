@@ -47,6 +47,7 @@ fn build_tls_client_config(extra_ders: &[Vec<u8>]) -> Arc<rustls::ClientConfig> 
         .expect("valid TLS protocol versions")
         .with_root_certificates(root_store)
         .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     cfg.resumption = rustls::client::Resumption::in_memory_sessions(256);
     Arc::new(cfg)
 }
@@ -113,6 +114,29 @@ impl OutboundStream {
             }
         }
     }
+
+    /// Completes the TLS handshake (no-op for plain TCP) and returns `true` if ALPN negotiated `"h2"`.
+    pub(crate) fn complete_handshake_and_is_h2(&mut self) -> Result<bool, String> {
+        match self {
+            OutboundStream::Plain(_) => Ok(false),
+            OutboundStream::Tls(tls) => {
+                while tls.conn.is_handshaking() {
+                    tls.conn
+                        .complete_io(&mut tls.sock)
+                        .map_err(|e| format!("TLS handshake failed: {}", e))?;
+                }
+                Ok(tls.conn.alpn_protocol() == Some(b"h2"))
+            }
+            OutboundStream::TunneledTls(tls) => {
+                while tls.conn.is_handshaking() {
+                    tls.conn
+                        .complete_io(&mut tls.sock)
+                        .map_err(|e| format!("Tunneled TLS handshake failed: {}", e))?;
+                }
+                Ok(tls.conn.alpn_protocol() == Some(b"h2"))
+            }
+        }
+    }
 }
 
 impl Read for OutboundStream {
@@ -152,8 +176,17 @@ struct PooledOutboundConn {
     last_used: Instant,
 }
 
+struct PooledH2Conn {
+    proxy_key: String,
+    allow_private_networks: bool,
+    host_port: String,
+    conn: crate::net::http2::H2ClientConn<OutboundStream>,
+    last_used: Instant,
+}
+
 static SHARED_OUTBOUND_CONN_POOL: OnceLock<Mutex<FxHashMap<String, Vec<PooledOutboundConn>>>> =
     OnceLock::new();
+static SHARED_H2_CONN_POOL: OnceLock<Mutex<FxHashMap<String, Vec<PooledH2Conn>>>> = OnceLock::new();
 static FETCH_SLAB_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static FETCH_SLAB_ACQUIRE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -264,6 +297,61 @@ fn shared_conn_pool() -> &'static Mutex<FxHashMap<String, Vec<PooledOutboundConn
     SHARED_OUTBOUND_CONN_POOL.get_or_init(|| Mutex::new(FxHashMap::default()))
 }
 
+fn shared_h2_pool() -> &'static Mutex<FxHashMap<String, Vec<PooledH2Conn>>> {
+    SHARED_H2_CONN_POOL.get_or_init(|| Mutex::new(FxHashMap::default()))
+}
+
+pub(super) fn take_pooled_h2_conn(
+    tenant_id: &str,
+    proxy_key: &str,
+    allow_private_networks: bool,
+    host_port: &str,
+) -> Option<crate::net::http2::H2ClientConn<OutboundStream>> {
+    let now = Instant::now();
+    if let Ok(mut map) = shared_h2_pool().lock()
+        && let Some(vec) = map.get_mut(tenant_id)
+    {
+        vec.retain(|e| now.duration_since(e.last_used) < IDLE_CONN_TIMEOUT && e.conn.is_healthy());
+        if let Some(pos) = vec.iter().rposition(|e| {
+            e.proxy_key == proxy_key
+                && e.allow_private_networks == allow_private_networks
+                && e.host_port == host_port
+        }) {
+            return Some(vec.swap_remove(pos).conn);
+        }
+    }
+    None
+}
+
+pub(super) fn return_pooled_h2_conn(
+    tenant_id: String,
+    proxy_key: String,
+    allow_private_networks: bool,
+    host_port: String,
+    conn: crate::net::http2::H2ClientConn<OutboundStream>,
+) {
+    if !conn.is_healthy() {
+        return;
+    }
+    let now = Instant::now();
+    if let Ok(mut map) = shared_h2_pool().lock() {
+        let vec = map
+            .entry(tenant_id)
+            .or_insert_with(|| Vec::with_capacity(2));
+        vec.retain(|e| now.duration_since(e.last_used) < IDLE_CONN_TIMEOUT && e.conn.is_healthy());
+        if vec.len() >= MAX_IDLE_CONNS_PER_TENANT {
+            vec.remove(0);
+        }
+        vec.push(PooledH2Conn {
+            proxy_key,
+            allow_private_networks,
+            host_port,
+            conn,
+            last_used: now,
+        });
+    }
+}
+
 /// Returns the number of times the current isolate/worker reused a warm Keep-Alive TCP/TLS stream.
 pub fn outbound_pool_reuse_count() -> u64 {
     OUTBOUND_POOL_REUSE_COUNT.with(|c| c.get())
@@ -275,16 +363,22 @@ pub(crate) fn record_outbound_pool_reuses(delta: u64) {
     }
 }
 
-/// Clears all idle connections in the outbound Keep-Alive pool across all tenants.
+/// Clears all idle connections in the outbound Keep-Alive & HTTP/2 pool across all tenants.
 pub fn clear_outbound_conn_pool() {
     if let Ok(mut map) = shared_conn_pool().lock() {
         map.clear();
     }
+    if let Ok(mut map) = shared_h2_pool().lock() {
+        map.clear();
+    }
 }
 
-/// Clears all idle connections in the outbound Keep-Alive pool for a specific `tenant_id`.
+/// Clears all idle connections in the outbound Keep-Alive & HTTP/2 pool for a specific `tenant_id`.
 pub fn clear_outbound_conn_pool_for_tenant(tenant_id: &str) {
     if let Ok(mut map) = shared_conn_pool().lock() {
+        map.remove(tenant_id);
+    }
+    if let Ok(mut map) = shared_h2_pool().lock() {
         map.remove(tenant_id);
     }
 }

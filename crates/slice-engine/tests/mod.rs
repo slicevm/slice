@@ -4,6 +4,7 @@ mod async_webcrypto_and_node_tests;
 mod bindings_security_and_perf_tests;
 mod boacas_ic_and_header_tests;
 mod host_extensions_tests;
+mod http2_tests;
 mod intrinsics_security_and_perf_tests;
 mod isolate_security_and_perf_tests;
 mod live_streaming_and_dlp_tests;
