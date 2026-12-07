@@ -585,8 +585,12 @@ fn loopback_pkce_flow_times_out_cleanly_when_no_callback_arrives() {
     assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
 }
 
+// Serialize env-mutating tests within this binary.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn deploy_lifecycle_unchanged_skip_conflict_quota_dry_run_and_rollback() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = unique_temp_dir("deploy");
     let cfg_dir = dir.join("config");
     fs::create_dir_all(&cfg_dir).unwrap();
@@ -938,6 +942,7 @@ fn issue_288_device_name_sent_on_both_oauth_flows_and_override_sanitized() {
 
 #[test]
 fn issue_288_partial_apply_failure_surfaces_applied_list() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("slice_issue_288_apply_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("src")).unwrap();
