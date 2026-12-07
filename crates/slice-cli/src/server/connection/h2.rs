@@ -80,6 +80,8 @@ impl InboundH2Stream {
 ///
 /// `pre_read` holds any bytes already read from the socket (e.g., the 24-byte `h2c` client
 /// preface plus any pipelined initial frames).
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn serve_h2_connection(
     stream: &mut ServerConnStream,

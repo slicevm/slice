@@ -411,33 +411,11 @@ fn process_readable_conn(
 
     // Cleartext HTTP/2 prior-knowledge (`h2c`) detection on the first read of a connection only.
     if !conn.served_h1 {
+        conn.served_h1 = true;
         if filled >= 18 && &read_buf[..18] == b"PRI * HTTP/2.0\r\n\r\n" {
-            if let Ok(cloned) = conn.stream.try_clone() {
-                let _ = cloned.set_nonblocking(false);
-                let _ = cloned.set_read_timeout(Some(Duration::from_secs(10)));
-                let _ = cloned.set_write_timeout(Some(Duration::from_secs(10)));
-                let mut plain = ServerConnStream::Plain(cloned);
-                let tracker = shared
-                    .max_requests_opt
-                    .map(|max_r| (shared.req_counter.as_ref(), max_r));
-                let _ = super::connection::h2::serve_h2_connection(
-                    &mut plain,
-                    &read_buf[..filled],
-                    conn.slot_id,
-                    isolate,
-                    shared.bytecode.as_slice(),
-                    shared.cas_archive.as_deref(),
-                    shared.tenant_dir.as_deref().map(|p| p.as_path()),
-                    shared.static_table.as_deref(),
-                    shared.fuel_limit,
-                    shared.mem_limit,
-                    write_buf,
-                    tracker,
-                );
-            }
+            handoff_h2c_connection(conn, isolate, shared, &read_buf[..filled], write_buf);
             return ConnStep::Close;
         }
-        conn.served_h1 = true;
     }
 
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -931,5 +909,39 @@ fn parse_complete_chunked_body(buf: &[u8]) -> ChunkParse {
         }
         out.extend_from_slice(&buf[pos..pos + chunk_len]);
         pos += chunk_len + 2;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn handoff_h2c_connection(
+    conn: &ParkedConn,
+    isolate: &mut SliceIsolate,
+    shared: &AcceptWorkerShared,
+    pre_read: &[u8],
+    write_buf: &mut Vec<u8>,
+) {
+    if let Ok(cloned) = conn.stream.try_clone() {
+        let _ = cloned.set_nonblocking(false);
+        let _ = cloned.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = cloned.set_write_timeout(Some(Duration::from_secs(10)));
+        let mut plain = ServerConnStream::Plain(cloned);
+        let tracker = shared
+            .max_requests_opt
+            .map(|max_r| (shared.req_counter.as_ref(), max_r));
+        let _ = super::connection::h2::serve_h2_connection(
+            &mut plain,
+            pre_read,
+            conn.slot_id,
+            isolate,
+            shared.bytecode.as_slice(),
+            shared.cas_archive.as_deref(),
+            shared.tenant_dir.as_deref().map(|p| p.as_path()),
+            shared.static_table.as_deref(),
+            shared.fuel_limit,
+            shared.mem_limit,
+            write_buf,
+            tracker,
+        );
     }
 }

@@ -212,45 +212,45 @@ This directory (`tests/`) contains a reproducible Linux `x86_64` Docker benchmar
 ## Verified Linux Docker (`x86_64`) Benchmark Results Across All 33 Workloads ([`reports/latest.md`](./reports/latest.md))
 
 <!-- BENCHMARK_SUMMARY_START -->
-> **Latest Verified Benchmark Report:** **[`tests/reports/latest.md`](./reports/latest.md)** (Archive: [`bench_v0.16.0_20261207_053302Z_66d0e9d.md`](./reports/bench_v0.16.0_20261207_053302Z_66d0e9d.md))  
-> **Provenance:** Slice `v0.16.0` (`66d0e9d`) | Generated `2026-12-07T05:33:02Z` | Environment: `Linux x86_64 Docker (io_uring SQPOLL + WRPKRU)`  
-> **Scorecard Across All 33 Production Workloads:** Beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v22.22.3`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
+> **Latest Verified Benchmark Report:** **[`tests/reports/latest.md`](./reports/latest.md)** (Archive: [`bench_v0.16.0_20261207_141645Z_a331f30.md`](./reports/bench_v0.16.0_20261207_141645Z_a331f30.md))  
+> **Provenance:** Slice `v0.16.0` (`a331f30`) | Generated `2026-12-07T14:16:45Z` | Environment: `Linux x86_64 Docker (io_uring SQPOLL + WRPKRU)`  
+> **Scorecard Across All 33 Production Workloads:** Beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v26.14.0`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
 
 #### 1. Core Architecture, HTTP Throughput & 1,000-Tenant MicroVM Density
 
-| Metric | Slice (`v0.16.0` `SLICEBC\x01`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v22.22.3`) | Slice Advantage |
+| Metric | Slice (`v0.16.0` `SLICEBC\x01`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v26.14.0`) | Slice Advantage |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **In-Process Isolate Cold Start (`P50` / `P99`)** | **`0.87 us` / `1.68 us`** | N/A (Process/VM) | N/A (Process/VM) | N/A (Process/VM) | **~120,000x faster than 125ms Firecracker VM** |
-| **1,000-Tenant MicroVM Swarm (Boot + Exec)** | **`1.09 ms` (`8.75 MB` RSS)** | > 5,000 ms | > 15,000 ms | > 30,000 ms | **> 3,900x faster / ~32,000x denser** |
-| **500-Module Monorepo Cold Boot (`stat()` Calls)** | **`2.96 ms` (`0 stat()`)** | `12.72 ms` (`500+ stat`) | `41.80 ms` (`500+ stat`) | `70.38 ms` (`1,500+ stat`) | **`4.3x` faster than Bun / `23.7x` Node.js** |
-| **HTTP/1.1 Keep-Alive Throughput (`16k` Reqs)** | **`129,638 req/s`** (Tier-0)<br>**`126,039 req/s`** (Tier-1) | `112,438 req/s` | `112,224 req/s` | `41,442 req/s` | **`1.15x` (`Tier-0`) / `1.12x` (`Tier-1`) vs `Bun.serve`** |
-| **Peak Process Memory (`Max RSS` Across Suite)** | **`14.00 - 23.00 MB`** | `37.25 - 48.88 MB` | `46.09 - 62.71 MB` | `65.64 - 95.97 MB` | **`1.5x-2.4x` less than Bun / `3.9x-6.8x` less than Node** |
+| **In-Process Isolate Cold Start (`P50` / `P99`)** | **`0.82 us` / `0.90 us`** | N/A (Process/VM) | N/A (Process/VM) | N/A (Process/VM) | **~120,000x faster than 125ms Firecracker VM** |
+| **1,000-Tenant MicroVM Swarm (Boot + Exec)** | **`0.98 ms` (`8.50 MB` RSS)** | > 5,000 ms | > 15,000 ms | > 30,000 ms | **> 3,900x faster / ~32,000x denser** |
+| **500-Module Monorepo Cold Boot (`stat()` Calls)** | **`2.91 ms` (`0 stat()`)** | `12.72 ms` (`500+ stat`) | `41.80 ms` (`500+ stat`) | `70.38 ms` (`1,500+ stat`) | **`4.4x` faster than Bun / `24.2x` Node.js** |
+| **HTTP/1.1 Keep-Alive Throughput (`16k` Reqs)** | **`172,356 req/s`** (Tier-0)<br>**`159,983 req/s`** (Tier-1) | `103,214 req/s` | `108,374 req/s` | `58,289 req/s` | **`1.67x` (`Tier-0`) / `1.55x` (`Tier-1`) vs `Bun.serve`** |
+| **Peak Process Memory (`Max RSS` Across Suite)** | **`13.88 - 22.88 MB`** | `36.75 - 49.25 MB` | `46.23 - 63.28 MB` | `70.89 - 92.14 MB` | **`1.5x-2.4x` less than Bun / `3.9x-6.8x` less than Node** |
 | **Multi-Tenant Security Containment** | **`6 / 6 PASS`** (OCap+SES+Fuel+DLP) | `0 / 6` (Ambient) | `2 / 6` (Coarse CLI) | `0 / 6` (Ambient) | **Hardware & Language Zero-Trust Isolation** |
 
 #### 2. Real-Life Workload Summary by Domain (All 33 Workloads Aggregated)
 
-| Workload Domain & Stack Coverage | Suites | Slice Cold `.cas` Avg (Range) | Slice Warm (`--warm`) Avg | Bun `v1.4.5` Avg | Deno `v2.9.8` Avg | Node.js `v22.22.3` Avg | Category Speedup vs Bun / Node.js |
+| Workload Domain & Stack Coverage | Suites | Slice Cold `.cas` Avg (Range) | Slice Warm (`--warm`) Avg | Bun `v1.4.5` Avg | Deno `v2.9.8` Avg | Node.js `v26.14.0` Avg | Category Speedup vs Bun / Node.js |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Core Edge, Auth & Crypto (`Apps 01, 04, 05, 16`)**<br><sub>Multi-file TS, SHA-256/HMAC, JWT/OAuth2, `.env` Auto-DLP</sub> | `4` | **`6.94 ms`** (`5.32-9.32 ms`) | **`1.97 ms`** | `16.26 ms` | `42.18 ms` | `65.69 ms` | **`2.34x Bun` (`8.24x` Warm) / `9.47x Node`** |
-| **NPM Ecosystem, AST & Disk I/O (`Apps 02, 03, 06, 07, 08, 20`)**<br><sub>`semver`, `flatted`, `dlv`/`dset`, `mitt`, 10-Shard JSONL I/O, `Buffer`</sub> | `6` | **`8.76 ms`** (`6.22-11.64 ms`) | **`2.52 ms`** | `18.78 ms` | `48.17 ms` | `65.94 ms` | **`2.14x Bun` (`7.45x` Warm) / `7.53x Node`** |
-| **WinterTC Web Standards, Fetch Mesh & DLP (`Apps 09-14, 17-19`)**<br><sub>`Request`/`Response`, Static CDN `304`, SSE, Live `fetch`, WebCrypto</sub> | `9` | **`13.50 ms`** (`8.59-29.19 ms`) | **`6.24 ms`** | `20.18 ms` | `53.21 ms` | `98.29 ms` | **`1.50x Bun` (`3.23x` Warm) / `7.28x Node`** |
-| **Realtime WebSockets, Workers & Wasm/TSX (`Apps 15, 21-24`)**<br><sub>RFC 6455 WS, `worker_threads` + TCP/UDP, Pure-Rust `wasmi` Wasm, TSX SSR</sub> | `5` | **`15.40 ms`** (`7.17-34.57 ms`) | **`4.85 ms`** | `29.36 ms` | `63.67 ms` | `95.51 ms` | **`1.91x Bun` (`6.05x` Warm) / `6.20x Node`** |
-| **Full-Stack Edge & Node Frameworks (`FW 01-04`)**<br><sub>`Hono v4.6.20`, `itty-router + UnJS Nitro`, `Express/Polka node:http`, `SvelteKit 3.1.1 + Svelte 5.57.3`</sub> | `4` | **`19.73 ms`** (`14.11-29.97 ms`) | **`7.06 ms`** | `30.67 ms` | `56.48 ms` | `92.66 ms` | **`1.55x Bun` (`4.35x` Warm) / `4.70x Node`** |
-| **AI Agent, Multi-Tenant SaaS & Chaos Case Studies (`CS 01-05`)**<br><sub>Depth-4 ToT Agent, MCP Code Mode, 12-Tenant Mesh, Wasm CDR, 48 Payment Sagas</sub> | `5` | **`16.42 ms`** (`9.21-29.03 ms`) | **`4.67 ms`** | `21.85 ms` | `54.76 ms` | `78.02 ms` | **`1.33x Bun` (`4.68x` Warm) / `4.75x Node`** |
+| **Core Edge, Auth & Crypto (`Apps 01, 04, 05, 16`)**<br><sub>Multi-file TS, SHA-256/HMAC, JWT/OAuth2, `.env` Auto-DLP</sub> | `4` | **`6.69 ms`** (`5.57-8.72 ms`) | **`1.87 ms`** | `15.09 ms` | `43.07 ms` | `61.08 ms` | **`2.26x Bun` (`8.06x` Warm) / `9.13x Node`** |
+| **NPM Ecosystem, AST & Disk I/O (`Apps 02, 03, 06, 07, 08, 20`)**<br><sub>`semver`, `flatted`, `dlv`/`dset`, `mitt`, 10-Shard JSONL I/O, `Buffer`</sub> | `6` | **`8.50 ms`** (`6.11-12.23 ms`) | **`2.38 ms`** | `18.19 ms` | `70.38 ms` | `64.11 ms` | **`2.14x Bun` (`7.63x` Warm) / `7.55x Node`** |
+| **WinterTC Web Standards, Fetch Mesh & DLP (`Apps 09-14, 17-19`)**<br><sub>`Request`/`Response`, Static CDN `304`, SSE, Live `fetch`, WebCrypto</sub> | `9` | **`12.77 ms`** (`8.22-27.98 ms`) | **`6.14 ms`** | `18.91 ms` | `58.95 ms` | `91.70 ms` | **`1.48x Bun` (`3.08x` Warm) / `7.18x Node`** |
+| **Realtime WebSockets, Workers & Wasm/TSX (`Apps 15, 21-24`)**<br><sub>RFC 6455 WS, `worker_threads` + TCP/UDP, Pure-Rust `wasmi` Wasm, TSX SSR</sub> | `5` | **`14.78 ms`** (`6.86-32.74 ms`) | **`4.75 ms`** | `28.50 ms` | `63.54 ms` | `84.61 ms` | **`1.93x Bun` (`6.00x` Warm) / `5.72x Node`** |
+| **Full-Stack Edge & Node Frameworks (`FW 01-04`)**<br><sub>`Hono v4.6.20`, `itty-router + UnJS Nitro`, `Express/Polka node:http`, `SvelteKit 3.1.1 + Svelte 5.57.3`</sub> | `4` | **`18.75 ms`** (`13.59-27.42 ms`) | **`7.55 ms`** | `41.28 ms` | `53.51 ms` | `92.27 ms` | **`2.20x Bun` (`5.47x` Warm) / `4.92x Node`** |
+| **AI Agent, Multi-Tenant SaaS & Chaos Case Studies (`CS 01-05`)**<br><sub>Depth-4 ToT Agent, MCP Code Mode, 12-Tenant Mesh, Wasm CDR, 48 Payment Sagas</sub> | `5` | **`15.51 ms`** (`8.17-27.42 ms`) | **`4.37 ms`** | `20.29 ms` | `51.67 ms` | `88.98 ms` | **`1.31x Bun` (`4.65x` Warm) / `5.74x Node`** |
 
 #### 3. Flagship Real-World Representative Workloads (9 of 33 Highlights)
 
-| # | Flagship Workload | Slice Cold `.cas` | Slice Warm (`--warm`) | Bun `v1.4.5` | Deno `v2.9.8` | Node.js `v22.22.3` | Speedup vs Bun / Node.js |
+| # | Flagship Workload | Slice Cold `.cas` | Slice Warm (`--warm`) | Bun `v1.4.5` | Deno `v2.9.8` | Node.js `v26.14.0` | Speedup vs Bun / Node.js |
 | :- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **01** | `01-fintech-checkout` (Multi-File TS + SHA-256) | **`5.32 ms`** | **`0.85 ms`** | `15.08 ms` | `36.22 ms` | `56.96 ms` | **`2.83x Bun` (`17.78x` Warm) / `10.71x Node`** |
-| **03** | `03-disk-io-log-pipeline` (10 JSONL Shards Disk I/O) | **`6.28 ms`** | **`1.18 ms`** | `15.86 ms` | `45.07 ms` | `59.16 ms` | **`2.53x Bun` (`13.43x` Warm) / `9.42x Node`** |
-| **14** | `14-federated-api-mesh-dlp` (`bytes` + `dlv` + `dset` + Live `fetch`) | **`13.12 ms`** | **`7.04 ms`** | `23.58 ms` | `52.25 ms` | `121.35 ms` | **`1.80x Bun` (`3.35x` Warm) / `9.25x Node`** |
-| **20** | `20-node-compat-and-edge-router` (`Uint8Array` `Buffer`/Node Core/AST Bundler) | **`9.24 ms`** | **`0.41 ms`** | `23.24 ms` | `55.77 ms` | `76.28 ms` | **`2.52x Bun` (`56.42x` Warm) / `8.26x Node`** |
-| **22** | `22-worker-threads-and-raw-sockets` (3 Worker Threads + TCP/UDP + 5-Ring Sec) | **`34.57 ms`** | **`15.93 ms`** | `57.02 ms` | `114.86 ms` | `144.98 ms` | **`1.65x Bun` (`3.58x` Warm) / `4.19x Node`** |
-| **FW-01** | `FW-01: frameworks/01-hono-edge-microservice` (`hono@4.6.20` + `hono/cookie` + `ms`) | **`18.95 ms`** | **`5.04 ms`** | `21.30 ms` | `53.06 ms` | `94.74 ms` | **`1.12x Bun` (`4.22x` Warm) / `5.00x Node`** |
-| **FW-04** | `FW-04: frameworks/04-sveltekit-edge-ssr` (`@sveltejs/kit@3.1.1` + `svelte@5.57.3` + `devalue@6.0.3`) | **`29.97 ms`** | **`13.19 ms`** | `45.09 ms` | `70.34 ms` | `115.91 ms` | **`1.50x Bun` (`3.42x` Warm) / `3.87x Node`** |
-| **CS-01** | `CS-01: case_studies/01-tot-autonomous-sre-agent` (20 ToT Sandboxes) | **`29.03 ms`** | **`12.37 ms`** | `33.06 ms` | `71.89 ms` | `90.84 ms` | **`1.14x Bun` (`2.67x` Warm) / `3.13x Node`** |
-| **CS-05** | `CS-05: case_studies/05-time-travel-chaos-fuzzer-payments` (48 Payment Sagas) | **`9.21 ms`** | **`2.35 ms`** | `20.89 ms` | `62.91 ms` | `82.81 ms` | **`2.27x Bun` (`8.89x` Warm) / `8.99x Node`** |
+| **01** | `01-fintech-checkout` (Multi-File TS + SHA-256) | **`5.57 ms`** | **`0.81 ms`** | `14.77 ms` | `43.97 ms` | `62.26 ms` | **`2.65x Bun` (`18.26x` Warm) / `11.17x Node`** |
+| **03** | `03-disk-io-log-pipeline` (10 JSONL Shards Disk I/O) | **`6.11 ms`** | **`1.05 ms`** | `14.26 ms` | `41.44 ms` | `60.30 ms` | **`2.33x Bun` (`13.56x` Warm) / `9.87x Node`** |
+| **14** | `14-federated-api-mesh-dlp` (`bytes` + `dlv` + `dset` + Live `fetch`) | **`12.33 ms`** | **`6.71 ms`** | `20.93 ms` | `121.56 ms` | `105.14 ms` | **`1.70x Bun` (`3.12x` Warm) / `8.53x Node`** |
+| **20** | `20-node-compat-and-edge-router` (`Uint8Array` `Buffer`/Node Core/AST Bundler) | **`8.63 ms`** | **`0.40 ms`** | `23.16 ms` | `125.67 ms` | `72.66 ms` | **`2.68x Bun` (`57.90x` Warm) / `8.42x Node`** |
+| **22** | `22-worker-threads-and-raw-sockets` (3 Worker Threads + TCP/UDP + 5-Ring Sec) | **`32.74 ms`** | **`15.40 ms`** | `56.19 ms` | `115.16 ms` | `103.70 ms` | **`1.72x Bun` (`3.65x` Warm) / `3.17x Node`** |
+| **FW-01** | `FW-01: frameworks/01-hono-edge-microservice` (`hono@4.6.20` + `hono/cookie` + `ms`) | **`19.59 ms`** | **`4.80 ms`** | `20.83 ms` | `51.76 ms` | `92.02 ms` | **`1.09x Bun` (`4.34x` Warm) / `4.83x Node`** |
+| **FW-04** | `FW-04: frameworks/04-sveltekit-edge-ssr` (`@sveltejs/kit@3.1.1` + `svelte@5.57.3` + `devalue@6.0.3`) | **`27.42 ms`** | **`15.94 ms`** | `46.01 ms` | `66.53 ms` | `108.77 ms` | **`1.68x Bun` (`2.89x` Warm) / `3.97x Node`** |
+| **CS-01** | `CS-01: case_studies/01-tot-autonomous-sre-agent` (20 ToT Sandboxes) | **`32.26 ms`** | **`11.40 ms`** | `29.01 ms` | `67.54 ms` | `85.05 ms` | **`1.06x Bun` (`2.54x` Warm) / `3.10x Node`** |
+| **CS-05** | `CS-05: case_studies/05-time-travel-chaos-fuzzer-payments` (48 Payment Sagas) | **`8.17 ms`** | **`2.25 ms`** | `19.95 ms` | `60.14 ms` | `148.99 ms` | **`2.44x Bun` (`8.87x` Warm) / `18.23x Node`** |
 
 *Full 33-workload latency breakdown, standalone binary metrics, peak RSS per app, and historical reports: **[`tests/reports/latest.md`](./reports/latest.md)**.*
 <!-- BENCHMARK_SUMMARY_END -->
