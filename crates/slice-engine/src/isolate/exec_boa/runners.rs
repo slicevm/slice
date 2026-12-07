@@ -201,14 +201,39 @@ impl SliceIsolate {
             crate::workers::speculative_prewarm_worker_pool(1);
         }
 
-        let (mut realm, is_cold_bare_realm) =
+        // For large precompiled plain `SLICEBC\x01` programs (>= 16 KiB), adopting a warm or
+        // virgin-prewarmed realm that lacks a cached `compiled_scripts` entry would bypass
+        // `from_slicebc_bytes` and re-parse the entire JS source from scratch (~0.2 ms/KiB).
+        // Only reuse a pooled realm if it already has this script pre-compiled; otherwise boot a
+        // bare realm and deserialize the precompiled `CodeBlock` tree directly (#284).
+        let is_large_precompiled_plain_script =
+            (header.feature_flags & crate::boacas::BOACAS_FLAG_IS_RC_BUNDLE) == 0
+                && (header.feature_flags & crate::boacas::BOACAS_FLAG_STARTS_WITH_BRACE) != 0
+                && header.approach_kind == 3
+                && !precompiled_slice.is_empty()
+                && fallback_js_bytes.len() >= 16_384;
+
+        let (mut realm, is_cold_bare_realm) = if is_large_precompiled_plain_script {
+            let script_key = crate::boa_realm::fnv1a_script_key(fallback_js_bytes);
+            match crate::boa_realm::try_acquire_pooled_boa_realm_for_script_key(
+                &self.compartment.tenant_id,
+                script_key,
+            ) {
+                Some(r) => (r, false),
+                None => (
+                    create_bare_boa_realm_for_tenant(&self.compartment.tenant_id),
+                    true,
+                ),
+            }
+        } else {
             match try_acquire_pooled_boa_realm_for_tenant(&self.compartment.tenant_id) {
                 Some(r) => (r, false),
                 None => (
                     create_bare_boa_realm_for_tenant(&self.compartment.tenant_id),
                     true,
                 ),
-            };
+            }
+        };
         if realm.has_pending_wu {
             call_realm_ctl(&mut realm, REALM_CTL_RESET_WU, false);
             realm.has_pending_wu = false;

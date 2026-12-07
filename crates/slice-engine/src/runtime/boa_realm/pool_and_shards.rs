@@ -41,6 +41,41 @@ pub(crate) fn try_acquire_pooled_boa_realm_for_tenant(tenant_id: &str) -> Option
 }
 
 #[inline]
+pub(crate) fn try_acquire_pooled_boa_realm_for_script_key(
+    tenant_id: &str,
+    script_key: u64,
+) -> Option<WarmBoaRealm> {
+    BOA_CONTEXT_POOL.with(|pool| {
+        let mut p = pool.borrow_mut();
+        if p.is_empty() {
+            return None;
+        }
+        if tenant_id.is_empty() {
+            let idx = p.iter().rposition(|r| {
+                r.owner_tenant.is_empty() && r.compiled_scripts.contains_key(&script_key)
+            })?;
+            return Some(p.remove(idx));
+        }
+        if let Some(idx) = p.iter().rposition(|r| {
+            r.owner_tenant == tenant_id && r.compiled_scripts.contains_key(&script_key)
+        }) {
+            return Some(p.remove(idx));
+        }
+        if let Some(idx) = p.iter().rposition(|r| {
+            r.owner_tenant.is_empty()
+                && r.virgin_prewarmed
+                && r.compiled_scripts.contains_key(&script_key)
+        }) {
+            let mut realm = p.remove(idx);
+            realm.owner_tenant = CompactString::new(tenant_id);
+            realm.virgin_prewarmed = false;
+            return Some(realm);
+        }
+        None
+    })
+}
+
+#[inline]
 pub(crate) fn try_acquire_pooled_boa_realm() -> Option<WarmBoaRealm> {
     try_acquire_pooled_boa_realm_for_tenant("")
 }
@@ -194,7 +229,7 @@ pub(crate) fn call_realm_ctl(realm: &mut WarmBoaRealm, op: i32, flag: bool) {
 }
 
 #[inline]
-fn fnv1a_script_key(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a_script_key(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (bytes.len() as u64);
     for &b in bytes {
         h ^= u64::from(b);

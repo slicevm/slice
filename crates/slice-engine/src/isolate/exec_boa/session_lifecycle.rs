@@ -215,10 +215,28 @@ impl SliceIsolate {
     /// Pre-warms `count` full-ES2024+ `boa_engine::Context` realms on the current worker thread
     /// with all native Rust host intrinsics (`__slice_console_log`, `__slice_path_join`, `__slice_fs_*`,
     /// `__slice_crypto_sha256`, `__slice_os_tmpdir`) and the `node:*` module loader already evaluated.
+    ///
+    /// # Realm Pool Behavior & Sizing
+    /// - Each worker thread owns a thread-local `BOA_CONTEXT_POOL` capped at **8 realms**.
+    ///   Returning a realm when `len() >= 8` evicts the oldest entry (FIFO).
+    /// - Realms created by `prewarm_boa_pool` start as unnamed (`owner_tenant == ""`) and
+    ///   `virgin_prewarmed = true`. The first isolate that adopts a virgin realm claims it
+    ///   under its `tenant_id` (`virgin_prewarmed` becomes `false`); subsequent runs only reuse
+    ///   that realm when called with the same `tenant_id`.
+    /// - **Per-realm caches** (live inside each pooled realm): `loaded_bundles` (RC bundles keyed
+    ///   by `__SLICE_RC`), `compiled_scripts` (plain scripts keyed by content hash, capped at 32
+    ///   per realm), and loaded prelude/WebAPI shards.
+    /// - **Per-thread caches** (shared across realms on a thread): `IDLE_MODULE_LOADER` and the
+    ///   64-entry `SANDBOX_EVAL_BC_CACHE` for inline `Slice.evalSandbox` snippets.
+    /// - Embedders that pass a **unique `tenant_id` per run** for strict global isolation do not
+    ///   need to call `prewarm_boa_pool` for large `SLICEBC\x01` programs (`>= 16 KiB`): Slice
+    ///   automatically deserializes the precompiled `CodeBlock` tree into a bare realm without
+    ///   re-parsing JS source, or adopts a virgin realm pre-populated by [`Self::prewarm_program`].
     pub fn prewarm_boa_pool(count: usize) {
+        let target = count.min(8);
         BOA_CONTEXT_POOL.with(|pool| {
             let mut pool_borrow = pool.borrow_mut();
-            while pool_borrow.len() < count {
+            while pool_borrow.len() < target {
                 let mut realm = create_warm_boa_realm();
                 realm.virgin_prewarmed = true;
                 pool_borrow.push(realm);
@@ -320,6 +338,99 @@ impl SliceIsolate {
                 }
             }
         }
+    }
+
+    /// Pre-warms the current worker thread's realm pool for **any** `compile_source_to_bytecode`
+    /// output -- both RC bundles (`__SLICE_RC`) and plain scripts (`SLICEBC\x01` / `SLICEBOA`) (#284).
+    ///
+    /// - For RC bundles, delegates to [`Self::prewarm_boa_bundle_with_caps`].
+    /// - For plain scripts, ensures at least one `virgin_prewarmed` realm exists on the current
+    ///   thread (or populates all existing `virgin_prewarmed` realms in `BOA_CONTEXT_POOL`),
+    ///   loads any required shards, and parses the script into each realm's `compiled_scripts`
+    ///   cache without executing user top-level side effects.
+    pub fn prewarm_program(bytecode: &[u8], caps: &CapabilityToken) {
+        if let Some((hdr, _, fallback_js_bytes)) = crate::boacas::BoaCasHeader::decode_raw(bytecode)
+        {
+            if (hdr.feature_flags & BOACAS_FLAG_IS_RC_BUNDLE) != 0 {
+                Self::prewarm_boa_bundle_with_caps(bytecode, caps);
+                return;
+            }
+            if (hdr.feature_flags & BOACAS_FLAG_HAS_WORKER) != 0 {
+                crate::workers::prewarm_worker_pool_sync(1);
+            }
+            let Ok(fallback_js) = simdutf8::basic::from_utf8(fallback_js_bytes) else {
+                return;
+            };
+            let scoped_owned;
+            let scoped_js: &str =
+                if (hdr.feature_flags & crate::boacas::BOACAS_FLAG_STARTS_WITH_BRACE) != 0 {
+                    fallback_js
+                } else {
+                    scoped_owned = format!("{{\n{}\n}}", fallback_js);
+                    &scoped_owned
+                };
+            let init_lazy =
+                (hdr.feature_flags & crate::boacas::BOACAS_FLAG_NEEDS_LAZY_GETTERS) != 0;
+            Self::prewarm_plain_script_on_pool(scoped_js, hdr.shards_mask, init_lazy);
+            return;
+        }
+
+        if bytecode.starts_with(b"SLICEBOA")
+            && let Ok(js_code) = simdutf8::basic::from_utf8(&bytecode[8..])
+        {
+            if extract_slice_rc_key(js_code).is_some() {
+                Self::prewarm_boa_bundle_with_caps(bytecode, caps);
+                return;
+            }
+            let scoped = if js_code.starts_with('{') {
+                js_code.to_string()
+            } else {
+                format!("{{\n{}\n}}", js_code)
+            };
+            let shards = detect_needed_shards(js_code, false);
+            let lazy = needs_lazy_global_getters(js_code);
+            Self::prewarm_plain_script_on_pool(&scoped, shards, lazy);
+        }
+    }
+
+    fn prewarm_plain_script_on_pool(scoped_js: &str, shards_mask: u32, init_lazy: bool) {
+        let key = crate::boa_realm::fnv1a_script_key(scoped_js.as_bytes());
+        let has_virgin = BOA_CONTEXT_POOL.with(|pool| {
+            pool.borrow()
+                .iter()
+                .any(|r| r.owner_tenant.is_empty() && r.virgin_prewarmed)
+        });
+        if !has_virgin {
+            let mut realm = create_warm_boa_realm();
+            realm.virgin_prewarmed = true;
+            BOA_CONTEXT_POOL.with(|pool| {
+                let mut p = pool.borrow_mut();
+                if p.len() >= 8 {
+                    p.remove(0);
+                }
+                p.push(realm);
+            });
+        }
+        BOA_CONTEXT_POOL.with(|pool| {
+            let mut p = pool.borrow_mut();
+            for realm in p.iter_mut() {
+                if !(realm.owner_tenant.is_empty() && realm.virgin_prewarmed) {
+                    continue;
+                }
+                if realm.compiled_scripts.contains_key(&key) || realm.compiled_scripts.len() >= 32 {
+                    continue;
+                }
+                ensure_realm_shards(realm, shards_mask, init_lazy);
+                if let Ok(script) = boa_engine::Script::parse(
+                    boa_engine::Source::from_bytes(scoped_js.as_bytes()),
+                    None,
+                    &mut realm.ctx,
+                ) && script.can_reuse_across_runs(&mut realm.ctx)
+                {
+                    realm.compiled_scripts.insert(key, script);
+                }
+            }
+        });
     }
 
     /// Returns the number of pre-warmed `boa_engine::Context` realms currently available in the thread-local pool.

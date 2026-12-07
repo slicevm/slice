@@ -11,8 +11,9 @@ pub(crate) use hooks_and_jobs::{SliceHostHooks, SliceJobExecutor};
 pub(crate) use pool_and_shards::{
     acquire_warm_boa_realm, acquire_warm_boa_realm_for_tenant, build_compiler_boa_context,
     call_realm_ctl, create_bare_boa_realm, create_bare_boa_realm_for_tenant, create_warm_boa_realm,
-    ensure_realm_shards, eval_or_reuse_cached_script, populate_realm_cached_handles,
-    release_prewarmed_boa_realm, release_warm_boa_realm, try_acquire_pooled_boa_realm,
+    ensure_realm_shards, eval_or_reuse_cached_script, fnv1a_script_key,
+    populate_realm_cached_handles, release_prewarmed_boa_realm, release_warm_boa_realm,
+    try_acquire_pooled_boa_realm, try_acquire_pooled_boa_realm_for_script_key,
     try_acquire_pooled_boa_realm_for_tenant,
 };
 pub(crate) use saved_context::SavedIsolateContextGuard;
