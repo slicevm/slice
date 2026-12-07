@@ -7,7 +7,7 @@
 Run untrusted AI agent code, multi-tenant SaaS plugins, and full-stack edge services in `< 1 us` cold starts and `13 - 22 MB` RSS -- with capability sandboxing, egress DLP, and `< 5 us` state rollbacks built into the runtime.
 
 [![CI](https://github.com/slicevm/slice/actions/workflows/ci.yml/badge.svg)](https://github.com/slicevm/slice/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.15.5-blue)](https://github.com/slicevm/slice/releases)
+[![Version](https://img.shields.io/badge/version-v0.16.0-blue)](https://github.com/slicevm/slice/releases)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](./LICENSE-MIT)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-33%20workloads-brightgreen)](./tests/reports/latest.md)
@@ -26,7 +26,7 @@ Modern JS runtimes were built to run trusted code in long-lived processes. When 
 
 **Slice removes that tax.** Built from scratch in 100% safe-boundary Rust, Slice combines sub-microsecond isolate boot, deterministic resource cages, and instant copy-on-write state rollbacks into a single ~7 MB binary.
 
-| Capability | Slice (`v0.15.5`, Linux `x86_64` Docker) | Bun / Deno / Node.js | Containers / MicroVMs |
+| Capability | Slice (`v0.16.0`, Linux `x86_64` Docker) | Bun / Deno / Node.js | Containers / MicroVMs |
 | :--- | :--- | :--- | :--- |
 | **Cold Start Latency** | **`0.88 us` P50** (`1.61 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
 | **1,000-Tenant Density** | **`1.08 ms` total (`8.38 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
@@ -282,7 +282,7 @@ Full guides and architecture references live under [`docs/`](./docs/README.md):
 * **Report security findings privately**: Use [GitHub Private Vulnerability Reporting](https://github.com/slicevm/slice/security/advisories/new) -- see [`SECURITY.md`](./SECURITY.md).
 * **Deploy to the cloud**: Run your Slice workloads managed on **[slicevm.com](https://slicevm.com)** (Slice Cloud).
 * **Support development**: Sponsor Slice on [GitHub Sponsors](https://github.com/sponsors/slicevm) to fund ongoing runtime, security, and platform work.
-* **Follow releases**: Star the repository to track upcoming milestones (`v0.15.5` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; `v0.16.0` HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
+* **Follow releases**: Star the repository to track upcoming milestones (`v0.16.0` Oxc `0.161.0` / Wasmi `2.0.5` / BLAKE3 `1.8.9` upgrades & docs refresh; `v0.16.0` HTTP/2, Durable Objects, and Landlock/seccomp-bpf hardening).
 
 ---
 
