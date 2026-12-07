@@ -2426,6 +2426,12 @@ impl String {
 
         // 2. Let S be ? ToString(O).
         let s = o.to_string(context)?;
+        if s.len() > 256 {
+            context.charge_heap_bytes(s.len())?;
+            if s.len() > 4096 {
+                context.charge_fuel((s.len() as u64) / 64)?;
+            }
+        }
 
         // 3. Let size be the length of S.
         let size = s.len() as i64;
@@ -2490,6 +2496,12 @@ impl String {
 
         // 2. Let S be ? ToString(str).
         let s = str.to_string(context)?;
+        if s.len() > 256 {
+            context.charge_heap_bytes(s.len())?;
+            if s.len() > 4096 {
+                context.charge_fuel((s.len() as u64) / 64)?;
+            }
+        }
 
         // 3. Let p1 be the string-concatenation of "<" and tag.
         let mut p1 = js_string!(js_str!("<"), tag);
@@ -2498,6 +2510,16 @@ impl String {
         if let Some((attribute, value)) = attribute_and_value {
             // a. Let V be ? ToString(value).
             let v = value.to_string(context)?;
+            if v.len() > 64 {
+                let extra_quotes = v.iter().filter(|&c| c == 0x0022).count();
+                let est_bytes = v.len().saturating_add(extra_quotes.saturating_mul(5));
+                if est_bytes > 256 {
+                    context.charge_heap_bytes(est_bytes)?;
+                }
+                if v.len() > 4096 {
+                    context.charge_fuel((v.len() as u64) / 64)?;
+                }
+            }
 
             // b. Let escapedV be the String value that is the same as V except that each occurrence
             //    of the code unit 0x0022 (QUOTATION MARK) in V has been replaced with the six

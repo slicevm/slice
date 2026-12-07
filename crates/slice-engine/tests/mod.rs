@@ -1,5 +1,6 @@
 #![allow(unused_imports)]
 
+mod annex_b_tests;
 mod async_webcrypto_and_node_tests;
 mod bindings_security_and_perf_tests;
 mod boacas_ic_and_header_tests;
