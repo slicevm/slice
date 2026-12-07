@@ -81,7 +81,7 @@ pub(crate) fn load_tls_server_config(
         .with_no_client_auth()
         .with_single_cert(certs, priv_key)
         .context("Invalid TLS certificate or private key")?;
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(std::sync::Arc::new(cfg))
 }
 
@@ -98,6 +98,19 @@ impl ServerConnStream {
             Self::Tls(s) => s.get_ref(),
         };
         let _ = tcp.set_read_timeout(dur);
+    }
+
+    /// Completes the TLS handshake (no-op for plain TCP) and returns `true` if ALPN negotiated `"h2"`.
+    pub(crate) fn complete_handshake_and_is_h2(&mut self) -> std::io::Result<bool> {
+        match self {
+            Self::Plain(_) => Ok(false),
+            Self::Tls(tls) => {
+                while tls.conn.is_handshaking() {
+                    tls.conn.complete_io(&mut tls.sock)?;
+                }
+                Ok(tls.conn.alpn_protocol() == Some(b"h2"))
+            }
+        }
     }
 }
 

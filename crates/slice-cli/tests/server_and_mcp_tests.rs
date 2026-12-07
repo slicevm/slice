@@ -2739,3 +2739,136 @@ destructive = true
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_issue_137_slice_serve_h2c_multiplex_http11_coexistence_and_rapid_reset_defense() {
+    use crate::server::serve_connection_keep_alive;
+    use slice_engine::http2::frame::{
+        CLIENT_PREFACE, DEFAULT_MAX_FRAME_SIZE, error_code, flags, flush_buf, frame_type,
+        push_frame, push_headers_block, push_rst_stream, push_settings, read_frame,
+    };
+    use slice_engine::http2::hpack::encode_headers;
+    use slice_engine::http2::{H2ClientConn, H2Request};
+    use slice_sandbox::CapabilityToken;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    let handler_js = r#"
+const req = Slice.request();
+Slice.respond(200, JSON.stringify({ method: req.method, path: req.path, body: req.body }), "application/json");
+"#;
+    let bytecode = slice_engine::compile_source_to_bytecode(handler_js);
+
+    // 1. Test 16 multiplexed h2c streams (GET + POST) AND HTTP/1.1 Keep-Alive on the same server.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let bc_srv = bytecode.clone();
+    let srv_handle = std::thread::spawn(move || {
+        // Accept 3 connections: (1) h2c 16-stream multiplex, (2) HTTP/1.1 GET, (3) CVE-2023-44487 Rapid Reset.
+        for conn_idx in 0..3u32 {
+            let (sock, _) = listener.accept().unwrap();
+            let mut rbuf = vec![0u8; 65536];
+            let mut wbuf = Vec::with_capacity(4096);
+            let _ = serve_connection_keep_alive(
+                sock,
+                conn_idx,
+                &bc_srv,
+                None,
+                None,
+                None,
+                &CapabilityToken::pure_compute(),
+                50_000_000,
+                16 * 1024 * 1024,
+                &mut rbuf,
+                &mut wbuf,
+                None,
+            );
+        }
+    });
+
+    // Connection 1: h2c prior-knowledge 16 multiplexed streams on 1 TCP socket.
+    {
+        let tcp = TcpStream::connect(addr).unwrap();
+        let mut h2 = H2ClientConn::handshake(tcp).expect("h2c handshake");
+        let paths: Vec<String> = (0..16).map(|i| format!("/h2/{}", i)).collect();
+        let reqs: Vec<H2Request<'_>> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| H2Request {
+                method: if i % 2 == 0 { "GET" } else { "POST" },
+                scheme: "http",
+                authority: "localhost",
+                path: p.as_str(),
+                headers: &[],
+                body: if i % 2 == 0 { b"" } else { b"hello-h2" },
+            })
+            .collect();
+        let resps = h2.round_trip_batch(&reqs, 1024 * 1024).expect("h2c batch");
+        assert_eq!(resps.len(), 16);
+        for (i, r) in resps.iter().enumerate() {
+            assert_eq!(r.status, 200);
+            let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+            assert_eq!(v["path"], format!("/h2/{}", i));
+            if i % 2 == 1 {
+                assert_eq!(v["body"], "hello-h2");
+            }
+        }
+    }
+
+    // Connection 2: HTTP/1.1 Keep-Alive still works seamlessly on the exact same listener.
+    {
+        let mut tcp = TcpStream::connect(addr).unwrap();
+        tcp.write_all(b"GET /h1-check HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut resp = String::new();
+        tcp.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("/h1-check"));
+    }
+
+    // Connection 3: Adversarial CVE-2023-44487 Rapid Reset triggers GOAWAY(ENHANCE_YOUR_CALM).
+    {
+        let mut tcp = TcpStream::connect(addr).unwrap();
+        let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let mut wbuf = Vec::new();
+        wbuf.extend_from_slice(CLIENT_PREFACE);
+        push_settings(&mut wbuf, &[]);
+        let mut hdr_block = Vec::new();
+        encode_headers(
+            &[
+                (":method", "GET"),
+                (":scheme", "http"),
+                (":authority", "localhost"),
+                (":path", "/"),
+            ],
+            &mut hdr_block,
+        );
+        // Send 66 rapid HEADERS (no END_STREAM) + RST_STREAM bursts.
+        for i in 0..66u32 {
+            let sid = i * 2 + 1;
+            push_headers_block(&mut wbuf, sid, &hdr_block, false, DEFAULT_MAX_FRAME_SIZE);
+            push_rst_stream(&mut wbuf, sid, error_code::CANCEL);
+        }
+        let _ = flush_buf(&mut tcp, &mut wbuf);
+
+        let mut pbuf = Vec::new();
+        let mut saw_enhance_your_calm = false;
+        while let Ok(Some(hdr)) = read_frame(&mut tcp, &mut pbuf, DEFAULT_MAX_FRAME_SIZE) {
+            if hdr.frame_type == frame_type::GOAWAY && pbuf.len() >= 8 {
+                let code = u32::from_be_bytes([pbuf[4], pbuf[5], pbuf[6], pbuf[7]]);
+                if code == error_code::ENHANCE_YOUR_CALM {
+                    saw_enhance_your_calm = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_enhance_your_calm,
+            "Rapid Reset flood must trigger GOAWAY(ENHANCE_YOUR_CALM)"
+        );
+    }
+
+    // Silence unused import warning for push_frame while keeping frame tests concise.
+    let _ = push_frame;
+    srv_handle.join().unwrap();
+}

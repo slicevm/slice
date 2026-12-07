@@ -3,7 +3,8 @@
 use super::chunked::ChunkedBodyDecoder;
 use super::tls_and_pool::{
     FetchSlabSlotGuard, OutboundStream, dial_fresh_outbound_stream, get_tls_client_config,
-    record_outbound_pool_reuses, return_pooled_stream, take_pooled_stream,
+    record_outbound_pool_reuses, return_pooled_h2_conn, return_pooled_stream, take_pooled_h2_conn,
+    take_pooled_stream,
 };
 use super::{
     MAX_OUTBOUND_BODY_BYTES, MAX_OUTBOUND_HEADER_BYTES, OutboundUrlParts,
@@ -514,6 +515,45 @@ pub(super) fn execute_single_http11_hop(
         | OutboundHopDialPlan::HttpsConnectProxy { proxy_parts, .. } => &proxy_parts.host_port,
     };
 
+    // Fast path: reuse a warm HTTP/2 TLS connection for this tenant + origin if available.
+    if target_parts.is_https
+        && let Some(mut h2_conn) = take_pooled_h2_conn(
+            &tenant_id,
+            proxy_key,
+            allow_private_networks,
+            &target_parts.host_port,
+        )
+    {
+        let h2_req = crate::net::http2::H2Request {
+            method,
+            scheme: "https",
+            authority: &target_parts.host_header,
+            path: &target_parts.path_and_query,
+            headers: req_headers,
+            body,
+        };
+        if let Ok(h2_resp) = h2_conn.round_trip_single(&h2_req, MAX_OUTBOUND_BODY_BYTES) {
+            record_outbound_pool_reuses(1);
+            let healthy = h2_conn.is_healthy();
+            if healthy {
+                return_pooled_h2_conn(
+                    tenant_id,
+                    proxy_key.to_string(),
+                    allow_private_networks,
+                    target_parts.host_port.clone(),
+                    h2_conn,
+                );
+            }
+            return Ok(RawHttpResponse {
+                status: h2_resp.status,
+                status_text: String::new(),
+                headers: h2_resp.headers,
+                body: h2_resp.body,
+                peer_closed: !healthy,
+            });
+        }
+    }
+
     if let Some(mut pooled_stream) = take_pooled_stream(
         &tenant_id,
         proxy_key,
@@ -549,6 +589,37 @@ pub(super) fn execute_single_http11_hop(
             proxy_addrs,
         } => establish_proxy_connect_tunnel(proxy_parts, proxy_addrs, target_parts)?,
     };
+
+    // If TLS ALPN negotiated "h2", speak native HTTP/2 and pool the warm connection.
+    if target_parts.is_https && fresh_stream.complete_handshake_and_is_h2()? {
+        let mut h2_conn = crate::net::http2::H2ClientConn::handshake(fresh_stream)?;
+        let h2_req = crate::net::http2::H2Request {
+            method,
+            scheme: "https",
+            authority: &target_parts.host_header,
+            path: &target_parts.path_and_query,
+            headers: req_headers,
+            body,
+        };
+        let h2_resp = h2_conn.round_trip_single(&h2_req, MAX_OUTBOUND_BODY_BYTES)?;
+        let healthy = h2_conn.is_healthy();
+        if healthy {
+            return_pooled_h2_conn(
+                tenant_id,
+                proxy_key.to_string(),
+                allow_private_networks,
+                target_parts.host_port.clone(),
+                h2_conn,
+            );
+        }
+        return Ok(RawHttpResponse {
+            status: h2_resp.status,
+            status_text: String::new(),
+            headers: h2_resp.headers,
+            body: h2_resp.body,
+            peer_closed: !healthy,
+        });
+    }
     let resp = send_and_read_framed_http11(&mut fresh_stream, &req_buf, method).map_err(|e| {
         format!(
             "HTTP/1.1 exchange failed with {}: {}",

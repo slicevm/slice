@@ -37,7 +37,7 @@ pub mod vm;
 pub use bindings as host_bindings;
 pub use intrinsics::url_and_usp as web_primitives;
 pub use isolate::state_and_kv;
-pub use net::{outbound_http, sockets, websocket};
+pub use net::{http2, outbound_http, sockets, websocket};
 pub use preludes::{js_minifier, js_preludes, node_builtins};
 pub use runtime::{boa_realm, event_loop, wasm, workers};
 pub use vm::{boacas, numeric_vm, parser_and_compiler, slicesnp_codec, value_and_ast};

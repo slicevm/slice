@@ -44,8 +44,27 @@ pub(crate) fn serve_connection_with_isolate(
         ServerConnStream::Plain(tcp_stream)
     };
 
+    // Single per-connection TLS ALPN dispatch: zero overhead on HTTP/1.1 connections.
+    if stream.complete_handshake_and_is_h2()? {
+        return super::h2::serve_h2_connection(
+            &mut stream,
+            &[],
+            slot_id,
+            isolate,
+            bytecode,
+            cas_archive_opt,
+            tenant_dir_opt,
+            static_assets_opt,
+            fuel_limit,
+            mem_limit,
+            write_buf,
+            max_requests_tracker,
+        );
+    }
+
     let mut filled: usize = 0;
     let mut carry_buf: Vec<u8> = Vec::new();
+    let mut first_request = true;
     write_buf.clear();
 
     loop {
@@ -59,6 +78,30 @@ pub(crate) fn serve_connection_with_isolate(
         else {
             return Ok(());
         };
+
+        // Cleartext HTTP/2 prior-knowledge (`h2c`) detection on request #1 only.
+        if first_request {
+            first_request = false;
+            if filled >= 18 && &read_buf[..18] == b"PRI * HTTP/2.0\r\n\r\n" {
+                let mut pre = Vec::with_capacity(filled + carry_buf.len());
+                pre.extend_from_slice(&read_buf[..filled]);
+                pre.extend_from_slice(&carry_buf);
+                return super::h2::serve_h2_connection(
+                    &mut stream,
+                    &pre,
+                    slot_id,
+                    isolate,
+                    bytecode,
+                    cas_archive_opt,
+                    tenant_dir_opt,
+                    static_assets_opt,
+                    fuel_limit,
+                    mem_limit,
+                    write_buf,
+                    max_requests_tracker,
+                );
+            }
+        }
 
         let req_start = Instant::now();
         let (hdr_slice, after_hdr_buf) = read_buf.split_at_mut(body_offset);
