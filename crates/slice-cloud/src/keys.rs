@@ -63,7 +63,9 @@ fn cmd_keys_list(
         return Ok(());
     }
     for k in &keys {
+        let id = k["id"].as_str().unwrap_or("-");
         let name = k["name"].as_str().unwrap_or("-");
+        let kind = k["kind"].as_str().unwrap_or("-");
         let prefix = k["start"]
             .as_str()
             .or_else(|| k["prefix"].as_str())
@@ -78,10 +80,9 @@ fn cmd_keys_list(
             })
             .unwrap_or_default();
         let expires = k["expiresAt"].as_str().unwrap_or("never");
-        let last_used = k["lastUsedAt"].as_str().unwrap_or("never");
         println!(
-            "{}  {}  scopes=[{}]  expires={}  last_used={}",
-            name, prefix, scopes, expires, last_used
+            "{}  {}  kind={}  {}  scopes=[{}]  expires={}",
+            id, name, kind, prefix, scopes, expires
         );
     }
     Ok(())
@@ -180,6 +181,12 @@ fn cmd_keys_create(
     }
 
     let (client, store, mut auth) = resolve_authenticated_client(global.profile.as_deref())?;
+    if (allow_full_access || deduped.iter().any(|s| s == "*")) && !auth.is_api_key() {
+        return Err(CloudError::auth(
+            "full_access_requires_api_key",
+            "CLI login sessions cannot grant full access (*); use a full-access key in SLICE_API_KEY, or create it in the console",
+        ));
+    }
     let req = HttpRequest::post_json("/v1/manage/keys", &Value::Object(body))?
         .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
     let resp = send_authenticated(&client, &store, &mut auth, &req)?;
@@ -227,8 +234,14 @@ fn cmd_keys_revoke(
     }
 
     let (client, store, mut auth) = resolve_authenticated_client(global.profile.as_deref())?;
-    let req = HttpRequest::post_json(format!("/v1/manage/keys/{}/revoke", target), &json!({}))?
-        .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
+    let req = HttpRequest::post_json(
+        format!(
+            "/v1/manage/keys/{}/revoke",
+            crate::mcp::encode_segment(target)
+        ),
+        &json!({}),
+    )?
+    .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
     let resp = send_authenticated(&client, &store, &mut auth, &req)?;
     let val: Value = if resp.body.is_empty() {
         json!({ "revoked": true, "key": target })

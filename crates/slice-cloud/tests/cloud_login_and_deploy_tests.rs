@@ -215,8 +215,8 @@ description = "Run sales chart"
         .get("Support desk")
         .expect("quoted MCP server key");
     assert_eq!(mcp.description.as_deref(), Some("Support tools"));
-    assert!(mcp.code_mode);
-    assert_eq!(mcp.daily_run_cap, 5000);
+    assert_eq!(mcp.code_mode, Some(true));
+    assert_eq!(mcp.daily_run_cap, Some(5000));
     assert!(mcp.tools.contains_key("sales_chart"));
 
     let mut digests = BTreeMap::new();
@@ -225,6 +225,14 @@ description = "Run sales chart"
     assert_eq!(
         spec["functions"]["sales_chart"]["bundleDigest"],
         "sha256:deadbeef"
+    );
+    assert!(spec["mcpServers"]["Support desk"].get("codeMode") == Some(&json!(true)));
+    assert!(spec["mcpServers"]["Support desk"].get("runCode").is_none());
+    assert!(spec["mcpServers"]["Support desk"].get("dailyRunCap") == Some(&json!(5000)));
+    assert!(
+        spec["mcpServers"]["Support desk"]
+            .get("logInputs")
+            .is_none()
     );
     assert_eq!(spec["mcpServers"]["Support desk"]["codeMode"], true);
 }
@@ -1066,6 +1074,376 @@ description = "Demo MCP"
     );
     let json_err = err.to_json_value();
     assert_eq!(json_err["applied"].as_array().map(Vec::len), Some(1));
+
+    unsafe {
+        std::env::remove_var("SLICE_CONFIG_DIR");
+        std::env::remove_var("SLICE_API_URL");
+        std::env::remove_var("SLICE_CLOUD_ALLOW_INSECURE_HTTP");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn issue_294_oauth_error_shapes_401_only_refresh_and_manifest_ranges() {
+    use slice_cloud::auth::{OAuthMetadata, run_device_flow_with_device_name, send_authenticated};
+    use slice_cloud::credentials::ResolvedAuth;
+    use slice_cloud::http::HttpRequest;
+    use slice_cloud::manifest::CloudManifest;
+
+    // 1. OAuth RFC 6749/8628 string error shape ("authorization_pending" + "error_description")
+    let polls = Arc::new(Mutex::new(0usize));
+    let polls_srv = Arc::clone(&polls);
+    let srv = MockHttpServer::start(move |_m, path, _b, _h| match path {
+        "/oauth/device" => (
+            200,
+            json!({
+                "device_code": "dc_294",
+                "user_code": "WXYZ-9999",
+                "verification_uri": "https://slicevm.com/device",
+                "expires_in": 60,
+                "interval": 1
+            })
+            .to_string(),
+        ),
+        "/oauth/token" => {
+            let mut n = polls_srv.lock().unwrap();
+            *n += 1;
+            if *n == 1 {
+                (
+                    400,
+                    json!({
+                        "error": "authorization_pending",
+                        "error_description": "waiting for user approval"
+                    })
+                    .to_string(),
+                )
+            } else {
+                (
+                    200,
+                    json!({
+                        "token_type": "Bearer",
+                        "access_token": "slice_live_rfc8628_ok",
+                        "expires_in": 3600,
+                        "refresh_token": "slice_ref_294",
+                        "scope": "cli"
+                    })
+                    .to_string(),
+                )
+            }
+        }
+        "/v1/forbidden" => (
+            403,
+            json!({"error": {"code": "insufficient_scope", "message": "missing scope"}})
+                .to_string(),
+        ),
+        _ => (
+            404,
+            json!({"error": {"code": "not_found", "message": "nope"}}).to_string(),
+        ),
+    });
+
+    let client = mock_client(&srv.base_url);
+    let meta = OAuthMetadata {
+        authorization_endpoint: format!("{}/oauth/authorize", srv.base_url),
+        token_endpoint: format!("{}/oauth/token", srv.base_url),
+        device_authorization_endpoint: Some(format!("{}/oauth/device", srv.base_url)),
+        revocation_endpoint: None,
+    };
+    let tok = run_device_flow_with_device_name(&client, &meta, Duration::from_secs(10), "devbox")
+        .expect("RFC 8628 string error shape must poll and succeed");
+    assert_eq!(tok.access_token, "slice_live_rfc8628_ok");
+    assert_eq!(*polls.lock().unwrap(), 2);
+
+    // 2. 403 insufficient_scope must NOT trigger OAuth refresh.
+    let dir = std::env::temp_dir().join(format!("slice_issue_294_403_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let store = CredentialStore::from_dir(dir.clone());
+    let mut auth = ResolvedAuth::Profile {
+        profile_name: "default".to_string(),
+        creds: ProfileCredentials {
+            api_url: srv.base_url.clone(),
+            account_id: "acc_1".to_string(),
+            email: "a@b.com".to_string(),
+            access_token: "slice_live_orig".to_string(),
+            access_expires_at: 9_999_999_999,
+            refresh_token: "slice_ref_orig".to_string(),
+            refresh_expires_at: 9_999_999_999,
+            scopes: vec!["cli".to_string()],
+            created_at: 1,
+            device_name: None,
+        },
+    };
+    let before = srv.requests.lock().unwrap().len();
+    let err = send_authenticated(
+        &client,
+        &store,
+        &mut auth,
+        &HttpRequest::get("/v1/forbidden"),
+    )
+    .unwrap_err();
+    assert_eq!(err.http_status, Some(403));
+    assert_eq!(err.exit_code, ExitCode::Auth);
+    let reqs_after = srv.requests.lock().unwrap().len();
+    assert_eq!(
+        reqs_after - before,
+        1,
+        "403 must not trigger refresh or retry"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // 3. Local manifest range validation (#16): memory_kb < 256, daily_run_cap > 10_000_000, bad server name.
+    assert!(
+        CloudManifest::parse_str(
+            "[cloud.functions.f]\nentry = \"./f.ts\"\nmemory_kb = 128\n",
+            "slice.toml"
+        )
+        .is_err()
+    );
+    assert!(
+        CloudManifest::parse_str("[cloud.mcp.srv]\ndaily_run_cap = 10000001\n", "slice.toml")
+            .is_err()
+    );
+    assert!(
+        CloudManifest::parse_str("[cloud.mcp.\"!bad!\"]\ndescription = \"x\"\n", "slice.toml")
+            .is_err()
+    );
+}
+
+#[test]
+fn issue_294_nested_api_shapes_schema_in_plan_proxy_resolve_and_keys_revoke_encoding() {
+    use slice_cloud::keys::cmd_keys;
+    use slice_cloud::mcp::{cmd_mcp, resolve_mcp_proxy_path};
+
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("slice_issue_294_e2e_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src").join("hello.ts"),
+        "export default function(input: { name: string }) { return { hi: input.name }; }\n",
+    )
+    .unwrap();
+    let manifest_path = dir.join("slice.toml");
+    fs::write(
+        &manifest_path,
+        r#"[cloud]
+account = "acc_294"
+
+[cloud.functions.hello]
+entry = "./src/hello.ts"
+
+[cloud.mcp.reports]
+description = "Reports MCP"
+"#,
+    )
+    .unwrap();
+
+    let srv = MockHttpServer::start(|method, path, _body, _headers| {
+        match (method, path) {
+        ("GET", "/v1/manage/me") => (
+            200,
+            json!({"account": {"id": "acc_294", "email": "dev@slicevm.com", "plan": "free"}})
+                .to_string(),
+        ),
+        ("GET", "/v1/manage/functions/hello") => (
+            200,
+            json!({
+                "function": {
+                    "name": "hello",
+                    "activeVersion": 3,
+                    "settings": {
+                        "memoryKb": 16384,
+                        "fuel": 25000000,
+                        "timeoutMs": 5000,
+                        "maxInFlight": 2,
+                        "allowNet": [],
+                        "logInputs": false
+                    }
+                },
+                "bundle": {"digest": "sha256:olddigest", "bytes": 100}
+            })
+            .to_string(),
+        ),
+        ("POST", "/v1/manage/bundles") => (200, json!({"ok": true}).to_string()),
+        ("POST", "/v1/manage/functions/hello/versions") => (
+            200,
+            json!({"function": {"activeVersion": 4}}).to_string(),
+        ),
+        ("POST", "/v1/manage/plan") => (
+            200,
+            json!({"planHash": "ph_294", "changes": []}).to_string(),
+        ),
+        ("GET", "/v1/manage/mcp/servers") => (
+            200,
+            json!({
+                "servers": [
+                    {"id": "srv_abc123", "name": "reports", "toolCount": 2, "codeMode": true, "url": "https://api.slicevm.com/mcp/srv_abc123"}
+                ]
+            })
+            .to_string(),
+        ),
+        ("GET", "/v1/manage/mcp/servers/reports") => (
+            200,
+            json!({
+                "server": {"id": "srv_abc123", "name": "reports", "url": "https://api.slicevm.com/mcp/srv_abc123", "codeMode": true},
+                "tools": [{"toolName": "say_hi", "function": "hello"}]
+            })
+            .to_string(),
+        ),
+        ("POST", "/v1/manage/keys/Slice%20CLI%20on%20devbox/revoke") => {
+            (200, json!({"revoked": true}).to_string())
+        }
+        _ => (404, json!({"error": {"code": "not_found", "message": "not found"}}).to_string()),
+    }
+    });
+
+    let cfg_dir = dir.join("cfg");
+    let store = CredentialStore::from_dir(cfg_dir.clone());
+    let mut cf = CredentialsFile {
+        default: "default".to_string(),
+        ..Default::default()
+    };
+    cf.profiles.insert(
+        "default".to_string(),
+        ProfileCredentials {
+            api_url: srv.base_url.clone(),
+            account_id: "acc_294".to_string(),
+            email: "dev@slicevm.com".to_string(),
+            access_token: "slice_live_294".to_string(),
+            access_expires_at: 9_999_999_999,
+            refresh_token: "slice_ref_294".to_string(),
+            refresh_expires_at: 9_999_999_999,
+            scopes: vec!["cli".to_string()],
+            created_at: 1,
+            device_name: Some("devbox".to_string()),
+        },
+    );
+    store.save_credentials(&cf).expect("save creds");
+
+    unsafe {
+        std::env::set_var("SLICE_CONFIG_DIR", &cfg_dir);
+        std::env::set_var("SLICE_API_URL", &srv.base_url);
+        std::env::set_var("SLICE_CLOUD_ALLOW_INSECURE_HTTP", "1");
+    }
+
+    let global = GlobalCloudFlags::default();
+    let mode_yes = OutputMode {
+        json: false,
+        yes: true,
+        non_interactive: true,
+        stdin_tty: false,
+        stdout_tty: false,
+        stderr_tty: false,
+        color: false,
+    };
+
+    // 1. Single-function deploy reads nested activeVersion=3 -> sends expectVersion=3 & Idempotency-Key without sha256:
+    cmd_deploy(
+        &[
+            "hello".to_string(),
+            "--manifest".to_string(),
+            manifest_path.display().to_string(),
+        ],
+        &global,
+        &mode_yes,
+    )
+    .expect("single-fn deploy");
+
+    // 2. Plan/apply sends schema and omits unset MCP server settings.
+    cmd_deploy(
+        &[
+            "--dry-run".to_string(),
+            "--manifest".to_string(),
+            manifest_path.display().to_string(),
+        ],
+        &global,
+        &mode_yes,
+    )
+    .expect("plan dry-run");
+
+    // 3. mcp list/show & mcp proxy path resolution (name -> id, default -> /mcp).
+    cmd_mcp(&["list".to_string()], &global, &mode_yes).expect("mcp list");
+    cmd_mcp(
+        &["show".to_string(), "reports".to_string()],
+        &global,
+        &mode_yes,
+    )
+    .expect("mcp show");
+    let client = mock_client(&srv.base_url);
+    let mut auth = slice_cloud::credentials::ResolvedAuth::ApiKey {
+        token: "slice_live_294".to_string(),
+    };
+    assert_eq!(
+        resolve_mcp_proxy_path(&client, &store, &mut auth, "default"),
+        "/mcp"
+    );
+    assert_eq!(
+        resolve_mcp_proxy_path(&client, &store, &mut auth, "reports"),
+        "/mcp/srv_abc123"
+    );
+
+    // 4. keys revoke with spaces URL-encodes the path cleanly.
+    cmd_keys(
+        &["revoke".to_string(), "Slice CLI on devbox".to_string()],
+        &global,
+        &mode_yes,
+    )
+    .expect("keys revoke with spaces");
+
+    // 5. keys create --allow-full-access under CLI login fails locally before hitting server.
+    let full_err = cmd_keys(
+        &[
+            "create".to_string(),
+            "admin".to_string(),
+            "--scopes".to_string(),
+            "*".to_string(),
+            "--allow-full-access".to_string(),
+        ],
+        &global,
+        &mode_yes,
+    )
+    .unwrap_err();
+    assert_eq!(full_err.code, "full_access_requires_api_key");
+
+    // Verify recorded requests
+    let reqs = srv.requests.lock().unwrap();
+    let ver_post = reqs
+        .iter()
+        .find(|(m, p, _, _)| m == "POST" && p == "/v1/manage/functions/hello/versions")
+        .expect("version POST");
+    let ver_body: Value = serde_json::from_str(&ver_post.2).unwrap();
+    assert_eq!(ver_body["expectVersion"], 3);
+
+    let bundle_post = reqs
+        .iter()
+        .find(|(m, p, _, _)| m == "POST" && p == "/v1/manage/bundles")
+        .expect("bundle POST");
+    let idem = bundle_post
+        .3
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("idempotency-key"))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    assert!(
+        !idem.starts_with("sha256:") && idem.len() == 64,
+        "expected raw 64-hex Idempotency-Key without sha256: prefix, got: {}",
+        idem
+    );
+
+    let plan_post = reqs
+        .iter()
+        .find(|(m, p, _, _)| m == "POST" && p == "/v1/manage/plan")
+        .expect("plan POST");
+    let plan_body: Value = serde_json::from_str(&plan_post.2).unwrap();
+    assert_eq!(
+        plan_body["spec"]["functions"]["hello"]["schema"]["properties"]["name"]["type"],
+        "string"
+    );
+    let srv_spec = &plan_body["spec"]["mcpServers"]["reports"];
+    assert!(srv_spec.get("runCode").is_none());
+    assert!(srv_spec.get("codeMode").is_none());
+    assert!(srv_spec.get("dailyRunCap").is_none());
+    assert!(srv_spec.get("logInputs").is_none());
 
     unsafe {
         std::env::remove_var("SLICE_CONFIG_DIR");

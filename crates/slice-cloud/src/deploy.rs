@@ -197,9 +197,17 @@ pub fn cmd_deploy(
         ) {
             Ok(resp) => {
                 let v: Value = resp.json()?;
-                let ver = v["activeVersion"].as_u64();
-                let dig = v["bundleDigest"].as_str().map(str::to_string);
-                let set = v.get("settings").cloned();
+                let ver = v["function"]["activeVersion"]
+                    .as_u64()
+                    .or_else(|| v["activeVersion"].as_u64());
+                let dig = v["bundle"]["digest"]
+                    .as_str()
+                    .or_else(|| v["bundleDigest"].as_str())
+                    .map(str::to_string);
+                let set = v["function"]
+                    .get("settings")
+                    .or_else(|| v.get("settings"))
+                    .cloned();
                 (ver, dig, set)
             }
             Err(e) if e.code == "not_found" || e.code == "http_404" => (None, None, None),
@@ -261,13 +269,17 @@ pub fn cmd_deploy(
                 short_digest(&digest_str)
             );
         }
+        let upload_idem_key = digest_str
+            .strip_prefix("sha256:")
+            .unwrap_or(&digest_str)
+            .to_string();
         let upload_req = HttpRequest::post_bytes(
             "/v1/manage/bundles",
             "application/javascript",
             bundled.as_bytes().to_vec(),
         )
         .with_header("Slice-Bundle-Digest", &digest_str)
-        .with_idempotency_key(digest_str.clone());
+        .with_idempotency_key(upload_idem_key);
         let _upload_resp = send_authenticated(&client, &store, &mut auth, &upload_req)?;
 
         // Step 6: Create & activate function version with Idempotency-Key + expectVersion.
@@ -292,7 +304,10 @@ pub fn cmd_deploy(
         .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
         let ver_resp = send_authenticated(&client, &store, &mut auth, &ver_req)?;
         let ver_val: Value = ver_resp.json()?;
-        let new_ver = ver_val["version"].as_u64().unwrap_or(1);
+        let new_ver = ver_val["function"]["activeVersion"]
+            .as_u64()
+            .or_else(|| ver_val["version"].as_u64())
+            .unwrap_or(1);
 
         if !mode.json {
             println!(
@@ -443,10 +458,14 @@ fn cmd_fn_versions(
             } else {
                 ""
             };
+            let digest = v["bundle"]["digest"]
+                .as_str()
+                .or_else(|| v["bundleDigest"].as_str())
+                .unwrap_or("(source)");
             println!(
                 "v{:<4} {}{}",
                 v["version"].as_u64().unwrap_or(0),
-                v["bundleDigest"].as_str().unwrap_or("-"),
+                digest,
                 active
             );
         }
@@ -488,11 +507,17 @@ fn cmd_fn_rollback(
             let active = versions
                 .iter()
                 .find(|v| v["active"].as_bool() == Some(true))
-                .and_then(|v| v["version"].as_u64());
+                .and_then(|v| v["version"].as_u64())
+                .ok_or_else(|| {
+                    CloudError::validation(format!(
+                        "cannot determine active version for function '{}'; pass an explicit <version>",
+                        name
+                    ))
+                })?;
             versions
                 .iter()
                 .filter_map(|v| v["version"].as_u64())
-                .filter(|&v| Some(v) != active)
+                .filter(|&v| v != active)
                 .max()
                 .ok_or_else(|| {
                     CloudError::validation(format!(
@@ -555,20 +580,27 @@ fn run_declarative_plan_apply(
     mode: &OutputMode,
 ) -> Result<(), CloudError> {
     let mut digests = std::collections::BTreeMap::new();
-    for (name, _, bundled, digest_str, _) in prepared {
+    let mut schemas = std::collections::BTreeMap::new();
+    for (name, _, bundled, digest_str, schema) in prepared {
         digests.insert(name.clone(), digest_str.clone());
+        schemas.insert(name.clone(), schema.clone());
         if !dry_run {
+            let idem_key = digest_str
+                .strip_prefix("sha256:")
+                .unwrap_or(digest_str)
+                .to_string();
             let upload_req = HttpRequest::post_bytes(
                 "/v1/manage/bundles",
                 "application/javascript",
                 bundled.as_bytes().to_vec(),
             )
-            .with_header("Slice-Bundle-Digest", digest_str);
+            .with_header("Slice-Bundle-Digest", digest_str)
+            .with_idempotency_key(idem_key);
             let _ = send_authenticated(client, store, auth, &upload_req)?;
         }
     }
 
-    let spec = manifest.to_spec(&digests);
+    let spec = manifest.to_spec_with_schemas(&digests, &schemas);
     let plan_req = HttpRequest::post_json(
         "/v1/manage/plan",
         &json!({
@@ -678,12 +710,17 @@ fn format_single_applied(item: &Value) -> String {
             .or_else(|| obj.get("type"))
             .and_then(Value::as_str);
         let name = obj
-            .get("name")
+            .get("target")
+            .or_else(|| obj.get("name"))
             .or_else(|| obj.get("id"))
             .and_then(Value::as_str);
-        return match (kind, name) {
-            (Some(k), Some(n)) => format!("{} {} {}", action, k, n),
-            (None, Some(n)) => format!("{} {}", action, n),
+        let detail = obj.get("detail").and_then(Value::as_str);
+        return match (kind, name, detail) {
+            (Some(k), Some(n), Some(d)) if !d.is_empty() => {
+                format!("{} {} {} ({})", action, k, n, d)
+            }
+            (Some(k), Some(n), _) => format!("{} {} {}", action, k, n),
+            (None, Some(n), _) => format!("{} {}", action, n),
             _ => item.to_string(),
         };
     }
@@ -774,36 +811,64 @@ fn cmd_fn_invoke_remote(
         &Value::Object(payload),
     )?;
     let resp = send_authenticated(&client, &store, &mut auth, &req)?;
+    let req_id_hdr = resp.request_id();
     let val: Value = resp.json()?;
 
     let ok = val["ok"].as_bool().unwrap_or(true);
+    let err_msg = || -> String {
+        if let Some(s) = val["error"].as_str() {
+            return s.to_string();
+        }
+        if let Some(v) = val.get("violation")
+            && !v.is_null()
+        {
+            return v
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string());
+        }
+        if let Some(r) = val.get("result")
+            && !r.is_null()
+        {
+            return r
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| r.to_string());
+        }
+        "cloud function invocation failed".to_string()
+    };
+
     if mode.json {
         mode.write_json(&val)?;
         if !ok {
             return Err(CloudError::new(
                 "function_run_failed",
-                val["error"]
-                    .as_str()
-                    .unwrap_or("cloud function invocation failed"),
+                err_msg(),
                 ExitCode::Unexpected,
             ));
         }
         return Ok(());
     }
 
-    if let Some(logs) = val["logs"].as_array() {
+    let stdout_lines = val["stdout"].as_array().or_else(|| val["logs"].as_array());
+    if let Some(logs) = stdout_lines {
         for l in logs {
             if let Some(s) = l.as_str() {
                 eprintln!("[log] {}", s);
             }
         }
     }
-    let run_id = val["runId"].as_str().unwrap_or("-");
-    let dur_ms = val["durationMs"].as_f64().unwrap_or(0.0);
+    let run_id = req_id_hdr
+        .as_deref()
+        .or_else(|| val["runId"].as_str())
+        .unwrap_or("-");
+    let dur_ms = val["telemetry"]["totalUs"]
+        .as_f64()
+        .map(|us| us / 1000.0)
+        .or_else(|| val["durationMs"].as_f64())
+        .unwrap_or(0.0);
     if !ok {
-        let msg = val["error"]
-            .as_str()
-            .unwrap_or("cloud function invocation failed");
+        let msg = err_msg();
         eprintln!("run={} duration={:.2}ms", run_id, dur_ms);
         return Err(CloudError::new(
             "function_run_failed",
@@ -880,15 +945,47 @@ fn cmd_fn_runs(
         return Ok(());
     }
     for r in &runs {
-        let id = r["runId"]
+        let at = r["at"]
             .as_str()
-            .or_else(|| r["id"].as_str())
+            .or_else(|| r["createdAt"].as_str())
             .unwrap_or("-");
-        let status = r["status"].as_str().unwrap_or("-");
-        let ver = r["version"].as_u64().unwrap_or(0);
-        let dur = r["durationMs"].as_f64().unwrap_or(0.0);
-        let created = r["createdAt"].as_str().unwrap_or("-");
-        println!("{}  v{}  {}  {:.2}ms  {}", id, ver, status, dur, created);
+        let status = if let Some(s) = r["status"].as_str() {
+            s.to_string()
+        } else if let Some(ok) = r["ok"].as_bool() {
+            if ok {
+                "ok".to_string()
+            } else if let Some(stopped) = r["stopped"].as_str() {
+                stopped.to_string()
+            } else {
+                "error".to_string()
+            }
+        } else {
+            "-".to_string()
+        };
+        let dur = r["ms"]
+            .as_f64()
+            .or_else(|| r["durationMs"].as_f64())
+            .unwrap_or(0.0);
+        let vm_ms = r["vmMs"].as_f64();
+        let via = r["via"].as_str().unwrap_or("-");
+        let err = r["error"].as_str().unwrap_or("");
+        if let Some(vm) = vm_ms {
+            if err.is_empty() {
+                println!(
+                    "{}  {:<8}  {:.2}ms (vm {:.2}ms)  {}",
+                    at, status, dur, vm, via
+                );
+            } else {
+                println!(
+                    "{}  {:<8}  {:.2}ms (vm {:.2}ms)  {}  {}",
+                    at, status, dur, vm, via, err
+                );
+            }
+        } else if err.is_empty() {
+            println!("{}  {:<8}  {:.2}ms  {}", at, status, dur, via);
+        } else {
+            println!("{}  {:<8}  {:.2}ms  {}  {}", at, status, dur, via, err);
+        }
     }
     Ok(())
 }

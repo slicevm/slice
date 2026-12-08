@@ -52,28 +52,20 @@ impl Default for CloudFunctionConfig {
 }
 
 /// `[cloud.mcp.<name>]` entry.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudMcpServerConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    pub code_mode: bool,
-    pub run_code: bool,
-    pub daily_run_cap: u64,
-    pub log_inputs: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_code: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_run_cap: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_inputs: Option<bool>,
     pub tools: BTreeMap<String, CloudMcpToolConfig>,
-}
-
-impl Default for CloudMcpServerConfig {
-    fn default() -> Self {
-        Self {
-            description: None,
-            code_mode: false,
-            run_code: false,
-            daily_run_cap: 5_000,
-            log_inputs: false,
-            tools: BTreeMap::new(),
-        }
-    }
 }
 
 /// `[cloud.mcp.<server>.tools.<tool>]` entry.
@@ -248,9 +240,9 @@ impl CloudManifest {
                         }
                         "memory_kb" => {
                             let n = parse_u64(val, file_label, line_no)?;
-                            if !(64..=1_048_576).contains(&n) {
+                            if !(256..=1_048_576).contains(&n) {
                                 return Err(CloudError::validation(format!(
-                                    "{}:{}: 'memory_kb' ({}) out of range (64..=1048576)",
+                                    "{}:{}: 'memory_kb' ({}) out of range (256..=1048576)",
                                     file_label, line_no, n
                                 )));
                             }
@@ -307,19 +299,19 @@ impl CloudManifest {
                         "description" => {
                             s.description = Some(parse_string(val, file_label, line_no)?)
                         }
-                        "code_mode" => s.code_mode = parse_bool(val, file_label, line_no)?,
-                        "run_code" => s.run_code = parse_bool(val, file_label, line_no)?,
+                        "code_mode" => s.code_mode = Some(parse_bool(val, file_label, line_no)?),
+                        "run_code" => s.run_code = Some(parse_bool(val, file_label, line_no)?),
                         "daily_run_cap" => {
                             let n = parse_u64(val, file_label, line_no)?;
-                            if n == 0 || n > 100_000_000 {
+                            if n == 0 || n > 10_000_000 {
                                 return Err(CloudError::validation(format!(
-                                    "{}:{}: 'daily_run_cap' ({}) out of range (1..=100000000)",
+                                    "{}:{}: 'daily_run_cap' ({}) out of range (1..=10000000)",
                                     file_label, line_no, n
                                 )));
                             }
-                            s.daily_run_cap = n;
+                            s.daily_run_cap = Some(n);
                         }
-                        "log_inputs" => s.log_inputs = parse_bool(val, file_label, line_no)?,
+                        "log_inputs" => s.log_inputs = Some(parse_bool(val, file_label, line_no)?),
                         _ => {
                             return Err(CloudError::validation(format!(
                                 "{}:{}: unknown key '{}' in [cloud.mcp.{}]",
@@ -392,8 +384,18 @@ impl CloudManifest {
     }
 
     /// Serializes this manifest into the canonical JSON spec consumed by `/v1/manage/plan`
-    /// and `/v1/manage/apply` (#275, #276).
+    /// and `/v1/manage/apply` (#275, #276, #294).
     pub fn to_spec(&self, bundle_digests: &BTreeMap<String, String>) -> serde_json::Value {
+        self.to_spec_with_schemas(bundle_digests, &BTreeMap::new())
+    }
+
+    /// Serializes this manifest with inferred per-function JSON Schemas into the canonical
+    /// `/v1/manage/plan` and `/v1/manage/apply` spec (#294).
+    pub fn to_spec_with_schemas(
+        &self,
+        bundle_digests: &BTreeMap<String, String>,
+        schemas: &BTreeMap<String, Option<serde_json::Value>>,
+    ) -> serde_json::Value {
         let mut fns_map = serde_json::Map::new();
         for (name, f) in &self.functions {
             let mut obj = serde_json::Map::new();
@@ -403,6 +405,11 @@ impl CloudManifest {
             if let Some(desc) = &f.description {
                 obj.insert("description".to_string(), json!(desc));
             }
+            let schema_val = schemas
+                .get(name)
+                .and_then(|s| s.clone())
+                .unwrap_or(serde_json::Value::Null);
+            obj.insert("schema".to_string(), schema_val);
             obj.insert(
                 "settings".to_string(),
                 json!({
@@ -441,10 +448,18 @@ impl CloudManifest {
             if let Some(desc) = &s.description {
                 s_obj.insert("description".to_string(), json!(desc));
             }
-            s_obj.insert("codeMode".to_string(), json!(s.code_mode));
-            s_obj.insert("runCode".to_string(), json!(s.run_code));
-            s_obj.insert("dailyRunCap".to_string(), json!(s.daily_run_cap));
-            s_obj.insert("logInputs".to_string(), json!(s.log_inputs));
+            if let Some(v) = s.code_mode {
+                s_obj.insert("codeMode".to_string(), json!(v));
+            }
+            if let Some(v) = s.run_code {
+                s_obj.insert("runCode".to_string(), json!(v));
+            }
+            if let Some(v) = s.daily_run_cap {
+                s_obj.insert("dailyRunCap".to_string(), json!(v));
+            }
+            if let Some(v) = s.log_inputs {
+                s_obj.insert("logInputs".to_string(), json!(v));
+            }
             s_obj.insert("tools".to_string(), serde_json::Value::Object(tools_map));
             mcp_map.insert(srv_name.clone(), serde_json::Value::Object(s_obj));
         }
@@ -487,11 +502,16 @@ fn validate_slug_name(
 }
 
 fn validate_server_name(name: &str, file_label: &str, line_no: usize) -> Result<(), CloudError> {
-    let ok =
-        !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| (0x20..=0x7e).contains(&b));
+    let bytes = name.as_bytes();
+    let ok = !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1..].iter().all(|&b| {
+            b.is_ascii_alphanumeric() || b == b' ' || b == b'.' || b == b'_' || b == b'-'
+        });
     if !ok {
         return Err(CloudError::validation(format!(
-            "{}:{}: invalid MCP server name '{}' (must be 1-64 printable ASCII characters)",
+            "{}:{}: invalid MCP server name '{}' (must match ^[A-Za-z0-9][A-Za-z0-9 ._-]{{0,63}}$)",
             file_label, line_no, name
         )));
     }

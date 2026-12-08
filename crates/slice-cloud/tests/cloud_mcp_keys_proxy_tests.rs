@@ -426,6 +426,9 @@ fn wave3_mcp_management_plan_apply_keys_and_remote_fn_invoke_runs() {
     )
     .unwrap_err();
     assert_eq!(err.exit_code, ExitCode::UsageOrConfirm);
+    unsafe {
+        std::env::set_var("SLICE_API_KEY", "slice_live_full_access_key");
+    }
     cmd_keys(
         &[
             "create".into(),
@@ -437,7 +440,10 @@ fn wave3_mcp_management_plan_apply_keys_and_remote_fn_invoke_runs() {
         &global,
         &mode_json_yes,
     )
-    .expect("wildcard with --allow-full-access");
+    .expect("wildcard with --allow-full-access under SLICE_API_KEY");
+    unsafe {
+        std::env::remove_var("SLICE_API_KEY");
+    }
     cmd_keys(
         &[
             "create".into(),

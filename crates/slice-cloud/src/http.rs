@@ -1176,17 +1176,28 @@ fn map_http_error(resp: &HttpResponse) -> CloudError {
     let (code, message) = if let Some(val) = &parsed_val
         && let Some(err) = val.get("error")
     {
-        let c = err
-            .get("code")
-            .and_then(|v| v.as_str())
-            .unwrap_or("api_error")
-            .to_string();
-        let m = err
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Slice Cloud request failed")
-            .to_string();
-        (c, m)
+        if let Some(err_str) = err.as_str() {
+            // RFC 6749 / RFC 8628 OAuth error shape: {"error": "authorization_pending", "error_description": "..."}
+            let m = val
+                .get("error_description")
+                .and_then(|v| v.as_str())
+                .unwrap_or(err_str)
+                .to_string();
+            (err_str.to_string(), m)
+        } else {
+            let c = err
+                .get("code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("api_error")
+                .to_string();
+            let m = err
+                .get("message")
+                .and_then(|v| v.as_str())
+                .or_else(|| val.get("error_description").and_then(|v| v.as_str()))
+                .unwrap_or("Slice Cloud request failed")
+                .to_string();
+            (c, m)
+        }
     } else {
         (
             format!("http_{}", resp.status),
@@ -1212,6 +1223,7 @@ fn map_http_error(resp: &HttpResponse) -> CloudError {
     CloudError::new(code, message, exit_code)
         .with_request_id(rid)
         .with_applied(applied)
+        .with_http_status(Some(resp.status))
 }
 
 /// Parses `Retry-After` header (integer seconds or IMF-fixdate HTTP date), capped at 60s.
