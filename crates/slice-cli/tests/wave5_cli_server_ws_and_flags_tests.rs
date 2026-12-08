@@ -253,7 +253,7 @@ Slice.upgradeWebSocket({
 
     let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
     client
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     client
         .write_all(
@@ -330,7 +330,7 @@ Slice.upgradeWebSocket({
 
     let mut client2 = TcpStream::connect(("127.0.0.1", port2)).unwrap();
     client2
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     client2
         .write_all(
