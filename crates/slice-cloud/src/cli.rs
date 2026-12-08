@@ -42,6 +42,7 @@ pub struct CloudError {
     pub exit_code: ExitCode,
     pub request_id: Option<String>,
     pub applied: Option<Vec<serde_json::Value>>,
+    pub http_status: Option<u16>,
 }
 
 impl CloudError {
@@ -52,6 +53,7 @@ impl CloudError {
             exit_code,
             request_id: None,
             applied: None,
+            http_status: None,
         }
     }
 
@@ -62,6 +64,11 @@ impl CloudError {
 
     pub fn with_applied(mut self, applied: Option<Vec<serde_json::Value>>) -> Self {
         self.applied = applied;
+        self
+    }
+
+    pub fn with_http_status(mut self, status: Option<u16>) -> Self {
+        self.http_status = status;
         self
     }
 

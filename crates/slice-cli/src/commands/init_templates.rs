@@ -557,8 +557,6 @@ memory_mb = 64
 [cloud.functions.sales_chart]
 entry = "./src/sales_chart.ts"
 description = "Summarize quarterly sales totals by region"
-memory_kb = 65536
-fuel = 50_000_000
 timeout_ms = 5000
 smoke_input = '{{"region":"emea","amounts":[120,240,180]}}'
 

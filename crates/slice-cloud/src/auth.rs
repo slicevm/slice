@@ -125,7 +125,7 @@ pub fn send_authenticated(
     authed.bearer_token = Some(auth.bearer_token().to_string());
     match client.send(&authed) {
         Ok(resp) => Ok(resp),
-        Err(err) if err.exit_code == ExitCode::Auth && !auth.is_api_key() => {
+        Err(err) if err.http_status == Some(401) && !auth.is_api_key() => {
             if let ResolvedAuth::Profile { profile_name, .. } = auth.clone()
                 && let Ok(refreshed) =
                     store.refresh_profile_locked(&profile_name, now_unix_secs(), true, |creds| {

@@ -72,10 +72,20 @@ fn cmd_mcp_list(
         let name = s["name"].as_str().unwrap_or("-");
         let id = s["id"].as_str().unwrap_or("-");
         let code_mode = s["codeMode"].as_bool().unwrap_or(false);
-        let tools_len = s["tools"].as_array().map(|a| a.len()).unwrap_or(0);
+        let tools_len = s["toolCount"]
+            .as_u64()
+            .or_else(|| s["tools"].as_array().map(|a| a.len() as u64))
+            .unwrap_or(0);
+        let url = s["url"].as_str().map(str::to_string).unwrap_or_else(|| {
+            if id == "default" || name.eq_ignore_ascii_case("default") {
+                DEFAULT_MCP_PUBLIC_BASE.to_string()
+            } else {
+                format!("{}/{}", DEFAULT_MCP_PUBLIC_BASE, id)
+            }
+        });
         println!(
-            "{} ({})  tools={}  code_mode={}  url={}/{}",
-            name, id, tools_len, code_mode, DEFAULT_MCP_PUBLIC_BASE, id
+            "{} ({})  tools={}  code_mode={}  url={}",
+            name, id, tools_len, code_mode, url
         );
     }
     Ok(())
@@ -104,30 +114,35 @@ fn cmd_mcp_show(
         mode.write_json(&val)?;
         return Ok(());
     }
-    let name = val["name"].as_str().unwrap_or(target);
-    let id = val["id"].as_str().unwrap_or("-");
-    let url = val["url"]
-        .as_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("{}/{}", DEFAULT_MCP_PUBLIC_BASE, id));
+    let srv = val.get("server").filter(|v| v.is_object()).unwrap_or(&val);
+    let name = srv["name"].as_str().unwrap_or(target);
+    let id = srv["id"].as_str().unwrap_or("-");
+    let url = srv["url"].as_str().map(str::to_string).unwrap_or_else(|| {
+        if id == "default" || name.eq_ignore_ascii_case("default") {
+            DEFAULT_MCP_PUBLIC_BASE.to_string()
+        } else {
+            format!("{}/{}", DEFAULT_MCP_PUBLIC_BASE, id)
+        }
+    });
     println!("Name:      {}", name);
     println!("ID:        {}", id);
     println!("URL:       {}", url);
-    if let Some(desc) = val["description"].as_str() {
+    if let Some(desc) = srv["description"].as_str() {
         println!("Desc:      {}", desc);
     }
-    println!("Code Mode: {}", val["codeMode"].as_bool().unwrap_or(false));
-    if let Some(cap) = val["dailyRunCap"].as_u64() {
+    println!("Code Mode: {}", srv["codeMode"].as_bool().unwrap_or(false));
+    if let Some(cap) = srv["dailyRunCap"].as_u64() {
         println!("Daily Cap: {}", cap);
     }
-    if let Some(tools) = val["tools"].as_array() {
+    let tools_opt = val["tools"].as_array().or_else(|| srv["tools"].as_array());
+    if let Some(tools) = tools_opt {
         println!("Tools ({}):", tools.len());
         for t in tools {
-            println!(
-                "  - {} -> {}",
-                t["name"].as_str().unwrap_or("-"),
-                t["function"].as_str().unwrap_or("-")
-            );
+            let tname = t["toolName"]
+                .as_str()
+                .or_else(|| t["name"].as_str())
+                .unwrap_or("-");
+            println!("  - {} -> {}", tname, t["function"].as_str().unwrap_or("-"));
         }
     }
     Ok(())
@@ -203,16 +218,22 @@ fn cmd_mcp_create(
         return Ok(());
     }
 
-    let id = val["id"].as_str().unwrap_or("mcp_unknown");
-    let url = val["url"]
+    let srv = val.get("server").filter(|v| v.is_object()).unwrap_or(&val);
+    let id = srv["id"].as_str().unwrap_or("mcp_unknown");
+    let url = srv["url"]
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| format!("{}/{}", DEFAULT_MCP_PUBLIC_BASE, id));
+    let cli_name = if name.contains(' ') {
+        format!("\"{}\"", name)
+    } else {
+        name.clone()
+    };
     println!("Created MCP server '{}' ({})", name, id);
     println!("URL: {}", url);
     println!();
     println!("Claude Code:");
-    println!("  claude mcp add --transport http {} {}", name, url);
+    println!("  claude mcp add --transport http {} {}", cli_name, url);
     println!();
     println!("JSON client config:");
     println!(
@@ -494,6 +515,36 @@ pub fn cmd_mcp_proxy(args: &[String], global: &GlobalCloudFlags) -> Result<(), C
     )
 }
 
+/// Resolves `<server-name-or-id>` to its `/mcp` or `/mcp/<id>` endpoint path (#294).
+pub fn resolve_mcp_proxy_path(
+    client: &CloudHttpClient,
+    store: &crate::credentials::CredentialStore,
+    auth: &mut crate::credentials::ResolvedAuth,
+    server: &str,
+) -> String {
+    if server.eq_ignore_ascii_case("default") {
+        return "/mcp".to_string();
+    }
+    if let Ok(resp) = send_authenticated(
+        client,
+        store,
+        auth,
+        &HttpRequest::get(format!("/v1/manage/mcp/servers/{}", encode_segment(server))),
+    ) && let Ok(val) = resp.json::<Value>()
+    {
+        let srv = val.get("server").filter(|v| v.is_object()).unwrap_or(&val);
+        if let Some(id) = srv["id"].as_str()
+            && !id.is_empty()
+        {
+            if id == "default" {
+                return "/mcp".to_string();
+            }
+            return format!("/mcp/{}", encode_segment(id));
+        }
+    }
+    format!("/mcp/{}", encode_segment(server))
+}
+
 /// Testable core of `slice cloud mcp proxy` operating over arbitrary `BufRead` + `Write`.
 pub fn run_mcp_stdio_proxy<R: BufRead, W: Write>(
     client: &CloudHttpClient,
@@ -503,7 +554,7 @@ pub fn run_mcp_stdio_proxy<R: BufRead, W: Write>(
     mut reader: R,
     mut writer: W,
 ) -> Result<(), CloudError> {
-    let path = format!("/mcp/{}", encode_segment(server));
+    let path = resolve_mcp_proxy_path(client, store, auth, server);
     let mut session_id: Option<String> = None;
     let mut protocol_version: Option<String> = None;
     let mut initialized = false;
@@ -684,7 +735,7 @@ fn emit_jsonrpc_payload<W: Write>(writer: &mut W, payload: &str) -> Result<(), C
     Ok(())
 }
 
-fn encode_segment(s: &str) -> String {
+pub(crate) fn encode_segment(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for b in s.bytes() {
