@@ -493,6 +493,11 @@ impl<'a> Visit<'a> for TopLevelModuleVisitor {
         walk::walk_await_expression(self, expr);
     }
 
+    fn visit_import_expression(&mut self, expr: &oxc::ast::ast::ImportExpression<'a>) {
+        self.signals.has_esm_syntax = true;
+        walk::walk_import_expression(self, expr);
+    }
+
     fn visit_static_member_expression(&mut self, expr: &oxc::ast::ast::StaticMemberExpression<'a>) {
         if let oxc::ast::ast::Expression::Identifier(obj) = &expr.object
             && obj.name.as_str() == "module"
