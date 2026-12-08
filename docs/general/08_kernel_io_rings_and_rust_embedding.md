@@ -52,15 +52,16 @@ fn main() -> anyhow::Result<()> {
     "#;
     let bytecode: Vec<u8> = compile_source_to_bytecode(ts_source);
 
-    // 3. Pre-warm the compiled bundle closure in the worker's realm pool (optional, enables 0-parse calls)
-    SliceIsolate::prewarm_boa_bundle(&bytecode);
-
-    // 4. Build an explicit Object-Capability (OCap) token for this tenant
+    // 3. Build an explicit Object-Capability (OCap) token for this tenant
     let caps = CapabilityToken::pure_compute()
         .with_read_prefix("/tmp/tenant-42")
         .with_write_prefix("/tmp/tenant-42")
         .with_net_host("api.stripe.com:443")
         .with_env("STAGE", "production");
+
+    // 4. Pre-warm the compiled program in the worker's realm pool (optional, enables 0-parse calls
+    // for both `__SLICE_RC` bundles and plain `SLICEBC\x01`/`SLICEBOA` scripts without running top-level side effects)
+    SliceIsolate::prewarm_program(&bytecode, &caps);
 
     // 5. Spawn a hardware-protected, fuel-metered isolate (500,000 fuel limit, 4 MB memory cage)
     let mut isolate = SliceIsolate::spawn(
@@ -104,15 +105,15 @@ fn run_with_dotenv_dlp() {
         4 * 1024 * 1024,
     );
 
-    // Returns (total_keys_loaded, sensitive_secrets_registered_in_dlp)
-    let (loaded, dlp_count) = isolate.load_dotenv_str(
+    // Returns the number of sensitive secrets registered in the Egress DLP guard
+    let dlp_count = isolate.load_dotenv_str(
         r#"
         SERVICE_NAME=billing-worker
         PUBLIC_KEY_ID="pk_live_12345"
         STRIPE_SECRET_KEY="sk_live_top_secret_998877"
         "#,
     );
-    assert_eq!((loaded, dlp_count), (3, 1));
+    assert_eq!(dlp_count, 1);
 
     // If tenant code attempts to print STRIPE_SECRET_KEY (even Base64 encoded), execute_bytecode returns Err(SandboxViolation)!
     let bad_bc = compile_source_to_bytecode(
@@ -149,12 +150,13 @@ fn handle_custom_http() -> anyhow::Result<()> {
         };
     "#;
     let bytecode = compile_source_to_bytecode(handler_ts);
-    SliceIsolate::prewarm_boa_bundle(&bytecode);
+    let caps = CapabilityToken::pure_compute();
+    SliceIsolate::prewarm_program(&bytecode, &caps);
 
     let mut isolate = SliceIsolate::spawn(
         "tenant-http",
         1,
-        CapabilityToken::pure_compute(),
+        caps,
         5_000_000,
         4 * 1024 * 1024,
     );
@@ -314,7 +316,7 @@ Note: Host extension calls are external side effects outside the VFS and `Slice.
 
 For constrained embedded Linux and 32-bit microcontroller targets (such as ESP32-S3 with PSRAM, Raspberry Pi Pico 2, or ARM Cortex-A/R devices) where filesystem `mmap(2)` and on-device TypeScript compilation (`oxc`) are unavailable or undesirable:
 
-1. **Pre-compile `.cas` on the host** with `slice build app.ts -o app.cas` and embed it directly into firmware flash via `include_bytes!("../app.cas")`.
+1. **Pre-compile `.cas` on the host** with `slice pack app.ts app.cas` and embed it directly into firmware flash via `include_bytes!("../app.cas")`.
 2. **Disable `compiler` and `mmap` features in `slice-cas`** (`default-features = false`) so the target links only the zero-copy archive reader and `StaticAssetTable` with zero `oxc` or `memmap2` dependencies.
 3. **Mount the flash slice with `MappedCasArchive::from_static_bytes`**: both bytecode blobs and static assets borrow directly from `&'static [u8]` XIP flash with `0` bytes of RAM copy.
 4. **Expose hardware peripherals with `SliceHostExtension` + `HostExtensionAdapter`**: a thin synchronous byte-slice trait (`invoke(&self, target, op, input: &[u8], output: &mut Vec<u8>)`) that bridges GPIO/I2C/SPI/UART/BLE directly onto `Slice.ext.<namespace>.invoke(...)` under the same deny-by-default OCap `CapabilityToken` gate.
@@ -327,7 +329,7 @@ use slice_engine::{
 use slice_sandbox::CapabilityToken;
 use std::sync::Arc;
 
-// Pre-compiled on host via `slice build firmware.ts -o firmware.cas`
+// Pre-compiled on host via `slice pack firmware.ts firmware.cas`
 static FLASH_CAS: &[u8] = include_bytes!("firmware.cas");
 
 struct GpioHost;

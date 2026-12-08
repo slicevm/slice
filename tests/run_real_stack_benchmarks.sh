@@ -44,7 +44,7 @@ BENCH_TAGS="${1:-${SLICE_BENCH_TAGS:-all}}"
 METRICS_JSONL="${SLICE_BENCH_JSONL:-/tmp/slice_bench_metrics.jsonl}"
 rm -f "$METRICS_JSONL"
 
-SLICE_VERSION="${SLICE_VERSION:-0.16.1}"
+SLICE_VERSION="${SLICE_VERSION:-0.16.2}"
 SLICE_GIT_COMMIT="${SLICE_GIT_COMMIT:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo "abdbf89")}"
 SLICE_BENCH_TS_UTC="${SLICE_BENCH_TS_UTC:-$(date -u +"%Y-%m-%dT%H:%M:%SZ")}"
 CURRENT_APP_IDX=""
@@ -640,12 +640,19 @@ function runSocket(targetCount) {
     });
 }
 
-// Warmup all worker threads across 8 sockets
-await Promise.all(Array.from({ length: concurrency }, () => runSocket(32)));
+// Warmup all worker threads and runtime JIT/pools across 8 sockets (2,048 reqs)
+await Promise.all(Array.from({ length: concurrency }, () => runSocket(256)));
 
-const startNs = process.hrtime.bigint();
-await Promise.all(Array.from({ length: concurrency }, () => runSocket(perSocketTarget)));
-const elapsedNs = Number(process.hrtime.bigint() - startNs);
+// Take the median of 5 measured 16,000-request bursts to eliminate single-burst OS/Docker jitter
+const trials = 5;
+const samplesNs = [];
+for (let t = 0; t < trials; t++) {
+    const startNs = process.hrtime.bigint();
+    await Promise.all(Array.from({ length: concurrency }, () => runSocket(perSocketTarget)));
+    samplesNs.push(Number(process.hrtime.bigint() - startNs));
+}
+samplesNs.sort((a, b) => a - b);
+const elapsedNs = samplesNs[Math.floor(samplesNs.length / 2)];
 const elapsedMs = elapsedNs / 1e6;
 const actualTotal = perSocketTarget * concurrency;
 const rps = (actualTotal / (elapsedNs / 1e9)).toFixed(0);

@@ -25,7 +25,8 @@ It prints the verification URL and short user code (`ABCD-1234`), polls with `sl
 
 ### Managing Profiles & Credentials
 - **Where credentials live**:
-  - Linux / macOS: `$XDG_CONFIG_HOME/slice/credentials.json` (default `~/.config/slice/credentials.json`, file mode `0600`, directory mode `0700`)
+  - Linux / BSD: `$XDG_CONFIG_HOME/slice/credentials.json` (default `~/.config/slice/credentials.json`, file mode `0600`, directory mode `0700`)
+  - macOS: `~/Library/Application Support/slice/credentials.json` (or `$XDG_CONFIG_HOME/slice/credentials.json` if set, file mode `0600`, directory mode `0700`)
   - Windows: `%APPDATA%\slice\credentials.json`
   - Override directory with `SLICE_CONFIG_DIR=/path/to/dir`
 - **Named profiles**: pass `--profile <name>` or set `SLICE_PROFILE=<name>`.
@@ -48,6 +49,7 @@ Scaffold a starter Slice Cloud project (one function, one MCP server with one to
 ```bash
 slice init my-cloud-app --template=cloud
 ```
+The generated `[cloud.functions.sales_chart]` table intentionally omits `memory_kb` and `fuel` so new functions inherit your Slice Cloud plan's defaults until you override them.
 
 `slice.toml` supports `[cloud]`, `[cloud.functions.*]`, `[cloud.mcp.*]`, and `[cloud.mcp.*.tools.*]`. Local runtime commands (`slice run`, `slice serve`, `slice test`, `slice pack`) safely ignore all `[cloud.*]` sections.
 
@@ -58,10 +60,10 @@ account = "acc_your_account_id"   # Optional guard checked before any write (exi
 [cloud.functions.sales_chart]
 entry = "./src/sales_chart.ts"
 description = "Summarize quarterly sales totals by region"
-memory_kb = 65536                 # 4096..524288 KB
-fuel = 50_000_000                 # CPU instruction fuel budget
-timeout_ms = 5000                 # 100..60000 ms
-max_in_flight = 16
+memory_kb = 16384                 # Optional: 256..1_048_576 KB (default 16384)
+fuel = 25_000_000                 # Optional: 1_000..10_000_000_000 (default 25_000_000)
+timeout_ms = 5000                 # Optional: 50..300_000 ms (default 5000)
+max_in_flight = 2                 # Optional: 1..1024 (default 2)
 allow_net = ["api.example.com"]
 log_inputs = false
 smoke_input = '{"region":"emea","amounts":[120,240,180]}'
@@ -69,18 +71,20 @@ smoke_input = '{"region":"emea","amounts":[120,240,180]}'
 [cloud.mcp.reports]
 description = "Hosted MCP server exposing sales reporting functions"
 code_mode = true
-daily_run_cap = 10000
+run_code = false                  # Optional: allow sandboxed code-mode execution
+daily_run_cap = 10000             # Optional: 1..10_000_000
 log_inputs = false
 
 [cloud.mcp.reports.tools.sales_chart]
 function = "sales_chart"
+version = 1                       # Optional: pin a specific function version (>= 1)
 description = "Return total and average sales for a region"
 read_only = true
 destructive = false
-rate_per_min = 60
+rate_per_min = 60                 # Optional: 1..100_000
 ```
 
-Quoted table segments such as `[cloud.mcp."Support desk"]` are supported. Unknown keys, duplicate sections, and out-of-range values fail closed with exit code `7` and `file:line` diagnostics.
+Quoted table segments such as `[cloud.mcp."Support desk"]` are supported. Function and tool slugs must match `^[a-z][a-z0-9_-]{0,62}$`, and MCP server names must match `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`. Unknown keys, duplicate sections, and out-of-range values fail closed with exit code `7` and `file:line` diagnostics.
 
 ---
 
@@ -137,7 +141,7 @@ slice cloud deploy --prune --yes
 ```
 
 1. **Bundle**: Oxc bundles each function and its local/`node_modules` imports into a self-contained JS module ending with a single `export default __slice_entry;`.
-2. **Verify locally**: Compiles locally to catch syntax errors and runs `smoke_input` if configured. **Compiled bytecode is never uploaded** -- only the bundled JS source and its SHA-256 digest are sent.
+2. **Verify locally**: Compiles locally to catch syntax errors, infers each function's JSON Schema (sent in the `schema` field of the plan/apply spec), and runs `smoke_input` if configured. **Compiled bytecode is never uploaded** -- only the bundled JS source and its SHA-256 digest are sent.
 3. **Plan & Apply**: When `[cloud.mcp.*]` is declared (or `--prune` is passed), `POST /v1/manage/plan` computes a server-side diff and `POST /v1/manage/apply` runs the changes in order (functions, then servers, then deletions) with `planHash` concurrency protection (`409 plan_stale` -> exit `4`). Apply is not atomic: if a step fails, the response includes the `applied` list of changes already made, which the CLI prints before exiting non-zero; re-running `slice cloud deploy` converges the remaining changes. Destructive changes require TTY confirmation or `--yes`.
 
 ### Managing Functions & Hosted MCP Servers
@@ -145,10 +149,10 @@ slice cloud deploy --prune --yes
 # Functions
 slice cloud fn list
 slice cloud fn show sales_chart
-slice cloud fn versions sales_chart
-slice cloud fn rollback sales_chart 2 --yes
-slice cloud fn invoke sales_chart --input '{"region":"emea","amounts":[10,20]}'
-slice cloud fn runs sales_chart --limit 10
+slice cloud fn versions sales_chart                     # prints v<N> <digest-or-(source)> (active)
+slice cloud fn rollback sales_chart [2] --yes           # omits version -> previous active version (fails closed with exit 7 if none active)
+slice cloud fn invoke sales_chart --input '{"region":"emea","amounts":[10,20]}'   # supports --input-file, --version, --local
+slice cloud fn runs sales_chart --limit 10              # prints timestamp, status, duration (+ vm ms), via, and error
 
 # Hosted MCP servers
 slice cloud mcp list
@@ -157,7 +161,7 @@ slice cloud mcp create reports --description "Sales tools" --code-mode
 slice cloud mcp update reports --code-mode off --add-tool sales_chart:chart
 slice cloud mcp delete reports --yes
 
-# Stdio-to-Streamable-HTTP bridge for stdio-only MCP clients
+# Stdio-to-Streamable-HTTP bridge (resolves server names via GET /v1/manage/mcp/servers/<name> to /mcp/<id>, or /mcp for default)
 slice cloud mcp proxy reports
 ```
 
@@ -185,8 +189,9 @@ slice cloud keys create claude-mcp --mcp reports
 slice cloud keys revoke github-ci --yes
 ```
 
+- `keys list` displays each key's `id`, `name`, `kind`, prefix (`slice_live_...`), `scopes`, and `expires` timestamp.
 - `keys create` prints the secret **once to stdout** and writes the warning to stderr.
-- Wildcard `*` scope is refused unless `--allow-full-access` is explicitly passed.
+- Wildcard `*` scope is refused unless `--allow-full-access` is explicitly passed. Interactive CLI OAuth login sessions are always rejected (`full_access_requires_api_key`, exit `3`) when requesting `*` or `--allow-full-access` -- minting a full-access key requires an existing full-access `SLICE_API_KEY` or the Slice Cloud web console.
 - In CI pipelines, set `SLICE_API_KEY` (bypasses the local credential store):
   ```bash
   SLICE_API_KEY="$SLICE_DEPLOY_KEY" slice cloud deploy --yes

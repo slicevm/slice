@@ -1,18 +1,18 @@
 # Pure-Rust WebAssembly, Capability-Attenuated Web Workers & Direct Kernel I/O
 
-This document covers Slice's Pure-Rust WebAssembly engine ([`wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) via `wasmi` `v2.0.5`), capability-attenuated MicroVM Web Workers and `node:worker_threads` ([`workers.rs`](../../crates/slice-engine/src/runtime/workers.rs)), direct kernel completion rings ([`slice-io`](../../crates/slice-io/src/lib.rs): Linux `io_uring` & Windows `IOCP`), and OS-native kernel event file watching ([`OsNativeFileWatcher`](../../crates/slice-cli/src/config/watcher.rs)).
+This document covers Slice's Pure-Rust WebAssembly engine ([`wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) via `wasmi` `v2.0.5`), capability-attenuated MicroVM Web Workers and `node:worker_threads` ([`workers/`](../../crates/slice-engine/src/runtime/workers/mod.rs)), direct kernel completion rings ([`slice-io`](../../crates/slice-io/src/lib.rs): Linux `io_uring` & Windows `IOCP`), and OS-native kernel event file watching ([`OsNativeFileWatcher`](../../crates/slice-cli/src/config/watcher.rs)).
 
 ---
 
 ## 1. Pure-Rust WebAssembly Engine (`wasmi` `v2.0.5`), Shared Per-Isolate `Store` & 5-Ring WASM Cage
 
-Implemented across [`crates/slice-engine/src/runtime/wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) ([`mod.rs`](../../crates/slice-engine/src/runtime/wasm/mod.rs), [`store.rs`](../../crates/slice-engine/src/runtime/wasm/store.rs), [`memory.rs`](../../crates/slice-engine/src/runtime/wasm/memory.rs), [`linking.rs`](../../crates/slice-engine/src/runtime/wasm/linking.rs), [`values.rs`](../../crates/slice-engine/src/runtime/wasm/values.rs)) and [`crates/slice-engine/src/preludes/09_wasm.js`](../../crates/slice-engine/src/preludes/09_wasm.js):
+Implemented across [`crates/slice-engine/src/runtime/wasm/`](../../crates/slice-engine/src/runtime/wasm/mod.rs) ([`mod.rs`](../../crates/slice-engine/src/runtime/wasm/mod.rs), [`store.rs`](../../crates/slice-engine/src/runtime/wasm/store.rs), [`memory.rs`](../../crates/slice-engine/src/runtime/wasm/memory.rs), [`instantiate.rs`](../../crates/slice-engine/src/runtime/wasm/instantiate.rs), [`call.rs`](../../crates/slice-engine/src/runtime/wasm/call.rs), [`globals_and_tables.rs`](../../crates/slice-engine/src/runtime/wasm/globals_and_tables.rs), [`values.rs`](../../crates/slice-engine/src/runtime/wasm/values.rs)) and [`crates/slice-engine/src/preludes/09_wasm.js`](../../crates/slice-engine/src/preludes/09_wasm.js):
 
 1. **Zero Overhead When Unused (`Shard 9`):**
    - `globalThis.WebAssembly` is registered as a self-replacing lazy getter (`__defLazy(["WebAssembly"], 9)` via `LAZY_GETTERS_INIT_PRELUDE`) and gated in `detect_shards_and_boacas_flags` so non-WASM workloads pay `0.00 ns` and `0 B`.
 2. **Speculative `GLOBAL_WASM_MODULE_CACHE` & Shared Per-Isolate `wasmi::Store`:**
    - A process-wide `OnceLock<wasmi::Engine>` (`CompilationMode::LazyTranslation`, `consume_fuel(true)`) + `RwLock<FxHashMap<(u64, usize), wasmi::Module>>` validates and translates each `.wasm` binary at most once per process, enabling `< 15 us` warm module instantiation across isolates and worker threads.
-   - All `WebAssembly.Instance`, `WebAssembly.Memory`, `WebAssembly.Global`, and `WebAssembly.Table` objects within an isolate turn share a single per-isolate `wasmi::Store<WasmStoreData>` (with `SavedIsolateContextGuard` isolation across nested `Slice.evalSandbox` calls and full teardown on `reset_thread_wasm_state()`). Imported and re-exported `Memory`, `Global`, `Table`, and exported Wasm functions share live underlying storage and preserve canonical JS wrapper identity (`instance.exports.g === global`, `instance.exports.memory === memory`, `instance.exports.t === table`).
+   - All `WebAssembly.Instance`, `WebAssembly.Memory`, `WebAssembly.Global`, and `WebAssembly.Table` objects within an isolate turn share a single per-isolate `wasmi::Store<WasmStoreData>` (with `SavedIsolateContextGuard` isolation across nested `Slice.evalSandbox` calls and full teardown on `clear_thread_wasm_state()`). Imported and re-exported `Memory`, `Global`, `Table`, and exported Wasm functions share live underlying storage and preserve canonical JS wrapper identity (`instance.exports.g === global`, `instance.exports.memory === memory`, `instance.exports.t === table`).
 3. **Zero-Stat `.wasm` Module Bundling (`slice-cas`):**
    - Static or dynamic `.wasm` imports (`import wasmBytes from "./kernel.wasm"`) are embedded directly into `.cas` archives and standalone `SLICEEXE` binaries as zero-stat `Uint8Array` payloads (`__slice_b64ToU8`).
 4. **W3C WebAssembly JS-API 2.0 Semantics & Zero-Allocation Fast Call Path:**
@@ -28,12 +28,12 @@ Implemented across [`crates/slice-engine/src/runtime/wasm/`](../../crates/slice-
 
 ---
 
-## 2. Capability-Attenuated MicroVM Web Workers & `node:worker_threads` (`workers.rs`)
+## 2. Capability-Attenuated MicroVM Web Workers & `node:worker_threads` (`workers/`)
 
-Implemented in [`crates/slice-engine/src/runtime/workers.rs`](../../crates/slice-engine/src/runtime/workers.rs) and [`crates/slice-engine/src/preludes/08_workers_sockets.js`](../../crates/slice-engine/src/preludes/08_workers_sockets.js):
+Implemented in [`crates/slice-engine/src/runtime/workers/`](../../crates/slice-engine/src/runtime/workers/mod.rs) and [`crates/slice-engine/src/preludes/08_workers_sockets.js`](../../crates/slice-engine/src/preludes/08_workers_sockets.js):
 
 - **Standards-Compliant Surface:** Supports both WhatWG `new Worker(urlOrInlineSource, options)` (`postMessage`, `onmessage`, `terminate`), `MessageChannel`, `MessagePort`, `BroadcastChannel`, and Node.js `node:worker_threads` (`Worker`, `isMainThread`, `parentPort`, `workerData`, `threadId`).
-- **Strict Parent-Child OCap Intersection ([`build_attenuated_worker_caps`](../../crates/slice-engine/src/runtime/workers.rs)):**
+- **Strict Parent-Child OCap Intersection ([`build_attenuated_worker_caps`](../../crates/slice-engine/src/runtime/workers/mod.rs)):**
   - A child worker's `CapabilityToken` is strictly intersected with its parent isolate's capabilities (`parent_caps` intersect `child_requested_caps`). A worker can never escalate filesystem, network, or environment privileges beyond its parent compartment, and worker CPU fuel and memory budgets are capped by the parent's remaining limits.
 - **Persistent Warm Worker Pool (`IDLE_WORKER_POOL`) & `WORKER_SCRIPT_CACHE`:**
   - Rather than spawning a fresh OS thread and initializing a cold `Boa` realm per `new Worker()`, Slice maintains a warm `IDLE_WORKER_POOL` with speculative pre-warming (`speculative_prewarm_worker_pool`) and caches transpiled worker scripts by `BLAKE3` fingerprint in `WORKER_SCRIPT_CACHE` (`__SLICE_RC`), keeping multi-worker cold and warm execution latency low (see **[`tests/reports/latest.md`](../../tests/reports/latest.md)** for `22-worker-threads-and-raw-sockets` benchmarks).
@@ -48,4 +48,4 @@ Implemented in [`crates/slice-engine/src/runtime/workers.rs`](../../crates/slice
 - **Windows NT `IOCP` & Overlapped Positioned File I/O:** Binds directly to `CreateIoCompletionPort`, `PostQueuedCompletionStatus`, batched `GetQueuedCompletionStatusEx`, and positioned `ReadFile` / `WriteFile` (`OVERLAPPED` 64-bit file offset + `GetOverlappedResult`) via `kernel32.dll` FFI, preserving lossless 64-bit `user_data` tags and signed `i32` byte/error results across `Nop`, `ReadFixed`, and `WriteFixed` batches.
 
 ### 3.2 OS-Native Kernel Event File Watcher ([`config/mod.rs`](../../crates/slice-cli/src/config/mod.rs) & [`OsNativeFileWatcher`](../../crates/slice-cli/src/config/watcher.rs))
-- Uses the cross-platform `notify` (`v8.2`) crate (`inotify` on Linux, `ReadDirectoryChangesW` on Windows, `FSEvents`/`kqueue` on macOS) blocking directly on kernel notifications (`rx.recv()`) with zero idle wakeups and zero idle `stat` walks in `--watch` mode (`15 ms` save-burst debounce), while `slice serve --tenant-dir=<dir>` combines watcher generation tracking with a `250 ms` `stat` TTL for zero-syscall warm request routing and instant `.cas` hot-swaps.
+- Uses the cross-platform `notify` (`v9.0`) crate (`inotify` on Linux, `ReadDirectoryChangesW` on Windows, `FSEvents`/`kqueue` on macOS) blocking directly on kernel notifications (`rx.recv()`) with zero idle wakeups and zero idle `stat` walks in `--watch` mode (`15 ms` save-burst debounce), while `slice serve --tenant-dir=<dir>` combines watcher generation tracking with a `250 ms` `stat` TTL for zero-syscall warm request routing and instant `.cas` hot-swaps.

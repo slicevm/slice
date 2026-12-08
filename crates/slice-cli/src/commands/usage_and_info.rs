@@ -12,7 +12,7 @@ pub(crate) fn print_usage() {
     println!();
     println!("Core Commands:");
     println!(
-        "  slice init [dir] [--template=sveltekit]        Scaffold a new TypeScript Edge or SvelteKit 3 project"
+        "  slice init [dir] [--template=cloud|sveltekit]  Scaffold a TypeScript Edge, Slice Cloud, or SvelteKit 3 project"
     );
     println!(
         "  slice run [target] [--warm] [--watch]          Execute a script, folder app, .cas bundle, or slice.toml"
@@ -86,7 +86,7 @@ pub(crate) fn cmd_info() -> Result<()> {
         slice_cas::CAS_VERSION
     );
     println!(
-        "  TypeScript & JSX/TSX  : Oxc v0.160.0 AOT Compiler + Built-In SSR (`slice:jsx`) + Tree-Shaking"
+        "  TypeScript & JSX/TSX  : Oxc v0.161.0 AOT Compiler + Built-In SSR (`slice:jsx`) + Tree-Shaking"
     );
     println!(
         "  Execution Pipeline    : Tier-1 Precompiled Boa CodeBlock (`SLICEBC\\x01` Default) + Tier-2 SIMD + Tier-0 SLICESNP"

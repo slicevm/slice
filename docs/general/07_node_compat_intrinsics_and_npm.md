@@ -393,8 +393,8 @@ All **33 production workloads** - `24` applications in [`tests/apps/`](../../tes
 | **`superjson`** (`@2.2.1`) | Rich TypeScript serialization (`Date`, `Map`, `Set`, `BigInt`, `RegExp`) | Transitive ESM graph resolution (`superjson` + `copy-anything` + `is-what`) |
 | **`nanoid`** (`@5.0.7`) & **`ulid`** (`@2.3.0`) | Collision-resistant URL-safe IDs & lexicographically sortable ULIDs | Pure ESM bundling + `crypto.getRandomValues` hardware CSPRNG |
 | **`semver`** (`@7.6.3`) | Semantic version parsing, coercion & range matching | Barrel tree-shaking (prunes 30+ unused files) + Native Rust `__slice_semver_*` fast path |
-| **`ms`** (`@2.1.3`) | Human-readable time window parsing/formatting (`"14d"`, `"2h"`) | Oxc AST CJS bundling + warm `__slice_rc` closure cache |
-| **`bytes`** (`@3.1.2`) | Byte unit parsing/formatting (`"64KB"`, `"4.56MB"`) | Oxc AST CJS bundling + warm `__slice_rc` closure cache |
+| **`ms`** (`@2.1.3`) | Human-readable time window parsing/formatting (`"14d"`, `"2h"`) | Oxc AST CJS bundling + warm `__slice_rc` closure cache (plus native `__slice_fast_ms` intrinsic) |
+| **`bytes`** (`@3.1.2`) | Byte unit parsing/formatting (`"64KB"`, `"4.56MB"`) | Oxc AST CJS bundling + warm `__slice_rc` closure cache (plus native `__slice_fast_bytes_*` intrinsic) |
 | **`cookie`** (`@0.6.0` / `@0.7.2`) | RFC 6265 HTTP `Cookie` parsing & `Set-Cookie` serialization | Oxc Semantic Dead-Export Pruning + warm `__slice_rc` closure cache |
 | **`ini`** (`@4.1.3`) | `.ini` configuration topology parsing | Oxc AST ESM-to-CJS transformation |
 | **`fast-querystring`** (`@1.1.2`) | Fastify URL query string parser | Oxc AST CJS bundling + Eager-Edge BFS Lazy Stringification |
@@ -402,6 +402,8 @@ All **33 production workloads** - `24` applications in [`tests/apps/`](../../tes
 | **`dlv`** (`@1.1.3`) & **`dset`** (`@3.1.3`) | Deep nested object property lookup and mutation | Direct CommonJS/ESM bundling |
 | **`mitt`** (`@3.0.1`) | Event emitter & CQRS pub/sub bus | Direct CommonJS/ESM bundling |
 
+> **ECMAScript Annex B Compatibility (`yaml` 2.x & legacy npm packages):** Slice builds `boa_engine` with `features = ["annex-b"]` and heap/fuel metering, enabling `String.prototype.substr`, `trimLeft`/`trimRight`, HTML string wrapper methods (`anchor`, `big`, `blink`, `bold`, `fixed`, `fontcolor`, `fontsize`, `italics`, `link`, `small`, `strike`, `sub`, `sup`), global `escape`/`unescape`, and `RegExp.prototype.compile` (verified in `crates/slice-engine/tests/annex_b_tests.rs`).
+>
 > For the complete API matrix of supported WinterTC globals, `Buffer` methods, and `node:*` modules, see [`docs/general/COMPATIBILITY.md`](./COMPATIBILITY.md).
 
 ---

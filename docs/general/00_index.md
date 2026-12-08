@@ -1,6 +1,6 @@
-# The Slice (Nexus-JS) Developer Handbook (`v0.16.1`)
+# The Slice (Nexus-JS) Developer Handbook (`v0.16.2`)
 
-Welcome to the complete developer handbook for **Slice (Nexus-JS)** (`v0.16.1`) - a microVM-grade JavaScript and TypeScript runtime, compiler, HTTP server, and AI sandbox engineered in Rust.
+Welcome to the complete developer handbook for **Slice (Nexus-JS)** (`v0.16.2`) - a microVM-grade JavaScript and TypeScript runtime, compiler, HTTP server, and AI sandbox engineered in Rust.
 
 Whether you are building a high-throughput full-stack web service, packaging a CLI tool into a single zero-dependency executable, running 1,000 untrusted customer plugins on a single machine, or executing LLM-generated TypeScript inside an AI coding agent, this handbook walks you through every feature, CLI command, API, security capability, and migration pattern from the perspective of an application developer.
 
@@ -31,7 +31,7 @@ Traditional JavaScript runtimes (**Node.js**, **Deno**, and **Bun**) were built 
 
 | Chapter | Title & Developer Focus |
 | :--- | :--- |
-| **[Chapter 01](./01_getting_started_and_cli.md)** | **Installation, Upgrading, Quickstart, `slice.toml` & Complete CLI Reference**<br>Install and update Slice on Windows, Linux, macOS, and Docker; scaffold projects with `slice init` (including `--template=sveltekit`); master `slice.toml`, `.env` Auto-DLP, `< 3 ms` `--watch`, `slice check`, `slice repl`, `slice doctor`, and all 14 CLI commands. |
+| **[Chapter 01](./01_getting_started_and_cli.md)** | **Installation, Upgrading, Quickstart, `slice.toml` & Complete CLI Reference**<br>Install and update Slice on Windows, Linux, macOS, and Docker; scaffold projects with `slice init` (including `--template=cloud` and `--template=sveltekit`); master `slice.toml`, `.env` Auto-DLP, `< 3 ms` `--watch`, `slice check`, `slice repl`, `slice doctor`, and all 15 CLI commands. |
 | **[Chapter 02](./02_execution_engine_and_tiers.md)** | **Writing TypeScript & JavaScript for Maximum Performance**<br>Understand how Slice runs your code across Tier-0 Snapshots, Tier-1 Warm Realms (`--warm`), and Tier-2 Native SIMD Kernels - and how simple TypeScript type annotations (`: number`, `interface`) unlock automatic compile-time speedups. |
 | **[Chapter 03](./03_cas_bundler_and_standalone_binaries.md)** | **Bundling Apps (`slice pack`), Single-File Executables (`slice compile`) & Bytecode Inspection**<br>Bundle multi-file TypeScript apps and `node_modules` into `.cas` archives, embed frontend static assets (`--static`), ship standalone native binaries (`SLICEEXE`), and inspect bundles with `slice inspect`. |
 | **[Chapter 04](./04_security_ocap_ses_and_hardware_mpk.md)** | **Zero-Trust Security Guide: OCap Permissions, Fuel Limits, SSRF Shield & Egress DLP**<br>Configure `allow_read`, `allow_write`, `allow_net`, `allow_exec`, and `allow_env`; cap CPU fuel and memory per tenant; prevent `169.254.169.254` SSRF attacks; and block accidental or malicious secret leaks with `--audit-egress` and Auto-DLP `.env`. |

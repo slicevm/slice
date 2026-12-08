@@ -54,6 +54,7 @@ Slice's zero-stat bundler ([`crates/slice-cas/src/lib.rs`](../../crates/slice-ca
 - **Subpath & Wildcard `"exports"`:** Resolves exact subpaths (such as `import { jwtVerify } from "jose/jwt/verify"` or `import { createRouter } from "radix3"`) as well as wildcard patterns (`"./*": "./dist/*.mjs"`).
 - **TypeScript `.js` -> `.ts` Specifier Resolution:** Supports standard TypeScript ESM imports written with `.js` extensions (`import { x } from "./foo.js"` automatically resolves `./foo.ts` when `./foo.js` is not on disk).
 - **Full ES2024+ & TypeScript Import/Export Lowering:** Rewrites multi-line and whitespace-less `import{a,b as c}from"..."`, namespace imports (`import * as ns`), default + named imports, bare Node built-in specifiers (`import fs from "fs"`), TypeScript `import x = require("...")` and `export = ...`, legacy/experimental `@decorator` classes/methods/parameters, Stage-3 `accessor` fields, ES2026 `using` / `await using` `[Symbol.dispose]` blocks, live-getter re-exports (`export { x } from "./sub"`, `export * from "./sub"`, `export * as ns from "./sub"`), and exported declarations (`export class`, `export async function`, `export const { a, b } = ...`) via Oxc AST span analysis without fragile regexes.
+- **AST-Based Top-Level CJS/ESM Signal Detection (`TopLevelModuleSignals`):** Standalone module normalization (`inspect_top_level_module_signals` in `crates/slice-cas/src/compiler/ts_helpers.rs`) walks the Oxc AST at top-level scope only -- tracking lexical `exports`/`module` shadowing, `import`/`export` statements, dynamic `import()`, built-in imports, and top-level `await` -- so nested `exports.default` or `module.exports` inside bundled IIFEs never trigger `__SLICE_RC` handler wrapping or break top-level `await`.
 - **Unbundled Multi-Blob `.cas` Execution (`CasBuilder::add_module` / `ingest_directory`):** In addition to bundled single-blob `.cas` archives produced by `slice pack`, Slice natively executes unbundled multi-blob `MappedCasArchive` archives across both Tier-0 (`SLICESNP\x02` `ImportCas`) and Tier-1 (`__slice_cas_require` backed by stack-scoped `ActiveCasArchiveGuard`) in `slice run`, `slice serve`, `--tenant-dir` hot-swap (`open_detached`), and `SliceIsolate::execute_bytecode` with `0` host `stat()` syscalls.
 
 ---
@@ -86,7 +87,7 @@ slice pack ./my-webapp ./webapp.cas --entry=./src/server.ts --static=./public
 4. **Ahead-of-Time `SLICEBC\x01` Precompiled Boa `CodeBlock` Serialization (Default):**
    - By default (`boacas = true`), `slice pack` and `slice compile` compile your bundled JavaScript into a **32-byte `BoaCasHeader` + `SLICEBC1` binary `CodeBlock` container** ([`crates/slice-engine/src/vm/boacas.rs`](../../crates/slice-engine/src/vm/boacas.rs), [`vendor/boa_engine/SLICE_PATCH.md`](../../vendor/boa_engine/SLICE_PATCH.md)).
    - Inner functions inside `__slice_modules = [function(...) { ... }]` are recorded via **Oxc AST deferred source spans** (`0x11` tag) so uncalled `node_modules` functions are never byte-compiled until invoked, while `node:*` core built-ins and runtime shards are pre-fused into a single `CodeBlock`.
-   - At runtime, `slice run ./app.cas` reconstructs `Gc<CodeBlock>` directly from the `mmap` slice in microseconds - skipping **100% of runtime JavaScript lexing, AST parsing, scope analysis, and bytecode compilation**.
+   - At runtime, `slice run ./app.cas` reconstructs `Gc<CodeBlock>` directly from the `mmap` slice in microseconds - skipping **100% of runtime JavaScript lexing, AST parsing, scope analysis, and bytecode compilation**. For large precompiled plain scripts (`>= 16 KiB`), uncached warm realms are bypassed in favor of direct bare-realm `from_slicebc_bytes` deserialization (and Rust embedders can pre-warm both bundles and plain scripts via `SliceIsolate::prewarm_program`).
 5. **Embedded `slice.toml` Security Manifest (`manifest:/slice.toml`):**
    - If your project folder contains a `slice.toml` file, `slice pack` embeds it directly inside the `.cas` archive. When you run `slice run ./app.cas` or `slice serve ./app.cas`, Slice automatically applies your `[engine]`, `[limits]`, `[capabilities]`, and `[server]` settings!
 6. **Memory-Mapped Execution (`0` `stat()` Syscalls):**
@@ -137,18 +138,14 @@ slice inspect ./fintech.cas
 Example output:
 ```text
 =========================================================================
-  SLICE ZERO-STAT CAS ARCHIVE INSPECTOR: ./fintech.cas
+  SLICE_CAS v1 ARCHIVE INSPECTOR: ./fintech.cas
 =========================================================================
-  CAS Format Version : v1
-  Total Mapped Size  : 8192 bytes
-  Entrypoint Hash    : 4a8e9c1b7d3f2056...
-  Static Web Assets  : 0 embedded files
-  Modules Indexed    : 1
+  Entrypoint Specifier : ./tests/apps/01-fintech-checkout
+  Entrypoint BLAKE3    : 4a8e9c1b7d3f2056...
+  Unique Module Blobs  : 1
+  Radix Index Entries  : 1
 -------------------------------------------------------------------------
-  [000] Specifier : ./tests/apps/01-fintech-checkout
-        BLAKE3    : 4a8e9c1b7d3f2056...
-        Source    : offset=448 (64B aligned=true), len=3412 bytes
-        Bytecode  : offset=3904 (64B aligned=true), len=3420 bytes
+  [Blob 4a8e9c1b7d3f..2056a1b2] Specifier: ./tests/apps/01-fintech-checkout | SrcOffset: 448 (3412 B) | BytecodeOffset: 3904 (3420 B)
 =========================================================================
 ```
 
@@ -156,9 +153,9 @@ Example output:
 ```bash
 slice inspect ./src/index.ts
 ```
-- For **Tier-1 Default (`SLICEBC\x01`)** bundles, `slice inspect` prints the precompiled `BOACAS_PRECOMP` header summary (`Approach=1`, feature flags, precomputed runtime shard mask, `SLICEBC1` `CodeBlock` byte size, and deferred module fallback source size).
+- For **Tier-1 Default (`SLICEBC\x01`)** bundles, `slice inspect` prints the precompiled `BOACAS_PRECOMP` header summary (`Approach=3`, feature flags, precomputed runtime shard mask, `SLICEBC1` `CodeBlock` byte size, and deferred module fallback source size).
 - For **Tier-0 / Tier-2 (`SLICESNP`)** scripts, `slice inspect` prints the disassembled instruction table (`CONST_NUM`, `CONST_STR`, `MONO_FOR_T2`, `AST_EXEC`, `EXPORT_SYM`).
-- For **Legacy Source-in-CAS (`SLICEBOA`, `--no-boacas`)** bundles, `slice inspect` prints the bundled JavaScript payload, `// #slice-source:` error-mapping markers, and the `//__SLICE_RC:<hash>` persistent realm cache key.
+- For **Legacy Source-in-CAS (`SLICEBOA`, `--no-boacas`)** bundles, `slice inspect` prints a single-line `BOA_ES2024_VM` summary reporting the zero-copy Oxc-transpiled JavaScript byte length.
 
 ---
 

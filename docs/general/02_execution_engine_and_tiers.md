@@ -81,6 +81,8 @@ slice pack ./my-app ./my-app.cas
 slice run ./my-app.cas --warm --metrics
 ```
 > **Note:** In `slice serve`, every worker thread automatically pre-warms both the realm pool and your `.cas` bundle at server startup - you get `--warm` performance on every HTTP request automatically.
+>
+> **Large Plain `SLICEBC\x01` Programs & `SliceIsolate::prewarm_program`:** For large precompiled plain scripts (`>= 16 KiB`, `Approach=3`) executing on unique per-run tenants, Slice avoids falling back to `Script::parse` on an uncached warm realm and instead boots a bare realm to deserialize `Gc<CodeBlock>` directly via `from_slicebc_bytes`. Rust embedders can also call `SliceIsolate::prewarm_program(&bytecode, &caps)` on worker startup to pre-warm both `__SLICE_RC` bundles and plain `SLICEBC\x01`/`SLICEBOA` scripts across pooled virgin realms without executing top-level side effects.
 
 ---
 
@@ -163,11 +165,11 @@ console.log(serializeReceipt("ORD-501", "tenant-eu", 19900));
 
 Beyond explicit `: number` loop annotations, Slice includes ahead-of-time compiler optimizations that accelerate standard JavaScript and TypeScript functions without requiring any special annotations:
 
-1. **Unboxed 64-Bit Numeric Register VM ([`numeric_vm.rs`](../../crates/slice-engine/src/vm/numeric_vm.rs)):**
+1. **Unboxed 64-Bit Numeric Register VM ([`numeric_vm/`](../../crates/slice-engine/src/vm/numeric_vm/mod.rs)):**
    - Any pure numeric JS/TS function (`function fn(a, b) { ... }`) using arithmetic (`+`, `-`, `*`, `/`, `%`, `**`), bitwise operators (`|`, `&`, `^`, `<<`, `>>`, `>>>`), `while`/`for` loops, `if`/`else` branches, `Math.*` intrinsics (`Math.abs`, `Math.min`, `Math.max`, `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`, `Math.sqrt`, `Math.imul`), or recursive calls is automatically compiled into unboxed 64-bit register instructions (`NumericOp`) on a 32-register stack file (`[f64; 32]`).
    - 2-term linear recurrences (`return f(n - 1) + f(n - 2)`) are automatically recognized and lowered to $O(n)$ register accumulation while charging deterministic CPU fuel per step.
-2. **Scope-Hygienic Semantic Intrinsic & Module Lowering ([`cjs_rewrites.rs`](../../crates/slice-cas/src/linker/cjs_rewrites.rs) & [`esm_transform/`](../../crates/slice-cas/src/linker/esm_transform/mod.rs)):**
-   - During `slice pack` and `slice compile`, Slice's Oxc `SemanticBuilder` pass lowers unshadowed global `Buffer` codecs directly to native Rust intrinsics while preserving user-shadowed local bindings, and links ESM default/namespace exports onto isolated module `exports` objects (`__slice_to_esm` / `__slice_export_star`) without mutating user-exported values. Higher-order array/iterator pipelines execute directly on `boa_engine`'s ECMAScript-compliant intrinsics, while `slice-cas` also provides opt-in hygienic loop fusion (`fuse_array_pipelines_ast`) for pure array kernels.
+2. **Scope-Hygienic Semantic Intrinsic & Module Lowering ([`cjs_rewrites.rs`](../../crates/slice-cas/src/linker/cjs_rewrites.rs), [`esm_transform/`](../../crates/slice-cas/src/linker/esm_transform/mod.rs) & [`ts_helpers.rs`](../../crates/slice-cas/src/compiler/ts_helpers.rs)):**
+   - During `slice pack` and `slice compile`, Slice's Oxc `SemanticBuilder` pass lowers unshadowed global `Buffer` codecs directly to native Rust intrinsics while preserving user-shadowed local bindings, inspects top-level CJS/ESM module signals via AST scope analysis (`TopLevelModuleSignals` / `inspect_top_level_module_signals`) so nested `exports.default` or `module.exports` inside bundled IIFEs never mis-wrap top-level `await` scripts, and links ESM default/namespace exports onto isolated module `exports` objects (`__slice_to_esm` / `__slice_export_star`) without mutating user-exported values. Higher-order array/iterator pipelines execute directly on `boa_engine`'s ECMAScript-compliant intrinsics, while `slice-cas` also provides opt-in hygienic loop fusion (`fuse_array_pipelines_ast`) for pure array kernels.
 
 ---
 
@@ -182,7 +184,7 @@ When writing applications in Slice, prefer standard `node:crypto`, WebCrypto (`c
 | `await crypto.subtle.encrypt("AES-GCM", key, data)`<br>`await crypto.subtle.sign("Ed25519", key, data)` | Executed in native Rust (`ring` + `x25519-dalek` asymmetric/AEAD/KDF primitives supporting `AES-GCM`, `AES-CBC`, `Ed25519`, `X25519`, `ECDSA` `P-256`/`P-384`, `RSASSA-PKCS1-v1_5`, `RSA-PSS`, `PBKDF2`, `HKDF`) with zero OpenSSL dependency. |
 | `Buffer.from(str, "utf8").toString("base64url")`<br>`buf.readUInt32BE(0)` / `buf.writeBigUInt64BE(val, 0)` | Backed by a real `Uint8Array` instance (`Object.setPrototypeOf(u8, Buffer.prototype)`) with native Rust Base64/Base64URL/Hex codecs and full big/little-endian wire-protocol readers/writers. |
 | `semver.valid(v)`, `semver.coerce(v)`, `semver.gt(a, b)`, `semver.satisfies(v, range)` | Executed in `~150 ns` by Slice's zero-regex Rust SemVer engine (`__slice_semver_*`), with automatic fallback for complex ranges. |
-| `ms("15m")`, `ms(60000, { long: true })`<br>`bytes.parse("64KB")`, `bytes.format(4781506)` | Executed by native Rust zero-regex parsers/formatters (`__slice_fast_ms`, `__slice_fast_bytes_*`) + compile-time constant folding for literals like `bytes.parse("64KB")` -> `65536`. |
+| `ms("15m")`, `ms(60000, { long: true })`<br>`bytes.parse("64KB")`, `bytes.format(4781506)` | Bundled from `node_modules` via Oxc AST CJS linking + warm `__slice_rc` closure caching; Slice also exposes native zero-regex Rust intrinsics (`__slice_fast_ms`, `__slice_fast_bytes_*`) and compile-time literal folding for direct fast-path calls. |
 | `fs.writeFileSync("/tmp/a.json", data)`<br>`fs.readFileSync("/tmp/a.json", "utf8")` | Served out of Slice's thread-local **Inode-Backed CoW VFS Slab** (`BOA_VFS_STATE`) at memory speed, with OCap prefix security, Rust open FD tracking, and `< 5 us` `Slice.checkpoint()` support. |
 
 ---
@@ -199,7 +201,7 @@ Every Slice script has immediate access to the following globals without needing
 - **Test Runner Globals (Zero-Cost Lazy Loaded):** `describe(name, fn)`, `test(name, fn, opts)`, `it(name, fn, opts)`, `beforeEach(fn)`, `afterEach(fn)`, `expect(actual)`
 - **The `Slice` Host Namespace:**
   - `Slice.serve(optsOrHandler, handler?)` (`Deno.serve` / `Bun.serve` compatible), `Slice.request()`, `Slice.respond(status, body, contentType?)`, `Slice.streamSSE(source, init?)`, `Slice.upgradeWebSocket(handlers)`, `Slice.waitUntil(fn)`
-  - `Slice.fetchSync(input, init?)`, `Slice.mockFetch(methodOrUrl, urlOrOpts, opts?)`, `Slice.connect(addr, opts?)`, `Slice.mockSocket(addr, spec)`, `Slice.mockWebSocket(urlPattern, spec)`
+  - `Slice.fetchSync(input, init?)`, `Slice.mockFetch(methodOrUrl, urlOrOpts, opts?)`, `Slice.connect(addr, opts?)`, `Slice.mockSocket(addr, spec)`, `Slice.mockWebSocket(urlPattern, spec)`, `Slice.clearMocks()`, `Slice.setSeed(u64)`
   - `Slice.kv.get(key)`, `Slice.kv.set(key, val, ttlMs?)`, `Slice.kv.del(key)`, `Slice.kv.incr(key, delta?)`, `Slice.kv.clear()`
-  - `Slice.checkpoint()`, `Slice.restore(snapshotId)`, `Slice.releaseCheckpoint(snapshotId)`, `Slice.evalSandbox(code, opts?)`
+  - `Slice.checkpoint()`, `Slice.restore(snapshotId)`, `Slice.releaseCheckpoint(snapshotId)`, `Slice.evalSandbox(code, opts?)`, `Slice.ext.<name>.<method>(arg)`
   - `Slice.testSummary()`, `Slice.resetTests()`
