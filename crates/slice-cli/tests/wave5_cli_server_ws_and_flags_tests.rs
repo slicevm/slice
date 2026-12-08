@@ -361,21 +361,38 @@ Slice.upgradeWebSocket({
 fn test_wave5_watch_once_propagates_uncaught_errors() {
     let dir = wave5_temp_dir("slice_wave5_watch_once");
     let script = dir.join("app.ts");
-    std::fs::write(&script, "console.log('initial-ok');\n").unwrap();
+    let ready_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let ready_port = ready_listener.local_addr().unwrap().port();
+    std::fs::write(
+        &script,
+        format!(
+            "Slice.fetchSync('http://127.0.0.1:{}/ready');\nconsole.log('initial-ok');\n",
+            ready_port
+        ),
+    )
+    .unwrap();
 
     let writer_path = script.clone();
     let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(180));
+        // Wait deterministically until Run 1 has already read app.ts and is executing,
+        // then overwrite app.ts before replying so the reload is guaranteed to see the new file.
+        let (mut stream, _) = ready_listener.accept().unwrap();
+        let mut req_buf = [0u8; 512];
+        let _ = stream.read(&mut req_buf);
         std::fs::write(
             &writer_path,
             "console.log('reloading');\nthrow new Error('watch-reload-uncaught-boom');\n",
         )
         .unwrap();
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        let _ = stream.flush();
     });
 
     let res = cmd_run(&[
         "--quiet".to_string(),
         "--watch-once".to_string(),
+        format!("--allow-net=127.0.0.1:{}", ready_port),
         script.to_string_lossy().to_string(),
     ]);
     writer.join().unwrap();
