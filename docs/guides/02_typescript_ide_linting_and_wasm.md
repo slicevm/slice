@@ -6,7 +6,7 @@ This guide covers day-to-day TypeScript IDE tooling, sub-millisecond syntax chec
 
 ## 1. Automatic IDE IntelliSense, `slice check`, & `tsc --noEmit` (`slice.d.ts` + `tsconfig.json`)
 
-Running `slice init` generates both `slice.d.ts` and `tsconfig.json` in your project root (and `slice init [dir] --template=sveltekit` scaffolds a full SvelteKit 3 + Svelte 5 project):
+Running `slice init` generates both `slice.d.ts` and `tsconfig.json` in your project root (with `--template=cloud` for a Slice Cloud function + MCP starter, and `--template=sveltekit` for a full SvelteKit 3 + Svelte 5 project):
 - **`slice.d.ts`** provides ambient TypeScript types for `Slice.*` (`Slice.kv`, `Slice.evalSandbox`, `Slice.checkpoint`, `Slice.restore`, `Slice.releaseCheckpoint`, `Slice.connect`, `Slice.streamSSE`, `Slice.waitUntil`), `WinterTC.route`, `env()`, `slice:test`, `slice:jsx`, and `cloudflare:sockets`.
 - **`tsconfig.json`** configures `"moduleResolution": "bundler"`, `"jsx": "react-jsx"`, `"jsxImportSource": "slice:jsx"`, and `"noEmit": true`.
 

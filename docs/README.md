@@ -1,6 +1,6 @@
 # Slice Documentation Index
 
-Welcome to the documentation hub for **Slice** (`v0.16.1`), a zero-trust JavaScript and TypeScript runtime built in Rust for multi-tenant edge services, SaaS plugin engines, and AI agent sandboxes.
+Welcome to the documentation hub for **Slice** (`v0.16.2`), a zero-trust JavaScript and TypeScript runtime built in Rust for multi-tenant edge services, SaaS plugin engines, and AI agent sandboxes.
 
 Documentation is organized into four tracks depending on what you are building:
 
@@ -25,6 +25,7 @@ Documentation is organized into four tracks depending on what you are building:
 * **[07: Node.js Compatibility (`node:*`), Intrinsics & NPM Packages](./general/07_node_compat_intrinsics_and_npm.md)** - Built-in `node:*` modules (`fs`, `crypto`, `stream`, `http`, `async_hooks`, `zlib`, `worker_threads`), `Buffer`, and migration recipes.
 * **[08: Kernel Completion Rings (`slice-io`) & Rust Embedding](./general/08_kernel_io_rings_and_rust_embedding.md)** - Linux `io_uring` / Windows `IOCP` reactor and embedding `SliceIsolate` inside Rust host applications.
 * **[09: Time-Travel Testing (`slice test`) & Docker Benchmark Suite](./general/09_benchmarks_testing_and_docker_suite.md)** - Writing tests with automatic `< 5 us` VFS+KV rollback and running the reproducible 33-workload benchmark suite.
+* **[10: Slice Cloud from the CLI (`slice cloud` & `slice mcp --functions`)](./general/10_slice_cloud_cli.md)** - OAuth PKCE/device login, `[cloud.*]` manifests, local MCP parity, declarative plan/apply deploys, scoped CI API keys, and `mcp proxy`.
 * **[Runtime Compatibility Matrix (`COMPATIBILITY.md`)](./general/COMPATIBILITY.md)** - Reference table of WinterTC standards, `node:*` APIs, `Buffer`, and `Slice.*` runtime extensions.
 
 ---

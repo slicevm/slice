@@ -1,6 +1,6 @@
 # Chapter 01: Installation, Upgrading, Quickstart, `slice.toml` & Complete CLI Reference
 
-This chapter is your complete day-one guide to installing, upgrading, configuring, and operating **Slice (Nexus-JS)** (`v0.16.1`). By the end of this chapter, you will know how to install and update Slice on any operating system, scaffold a new TypeScript or SvelteKit 3 + Svelte 5 project, configure your `slice.toml` manifest and `.env` vault, run live development with `< 3 ms` `--watch` reloads, syntax-check scripts with `slice check`, use the interactive `slice repl` shell, and master all 14 CLI commands.
+This chapter is your complete day-one guide to installing, upgrading, configuring, and operating **Slice (Nexus-JS)** (`v0.16.2`). By the end of this chapter, you will know how to install and update Slice on any operating system, scaffold a new TypeScript, Slice Cloud, or SvelteKit 3 + Svelte 5 project, configure your `slice.toml` manifest and `.env` vault, run live development with `< 3 ms` `--watch` reloads, syntax-check scripts with `slice check`, use the interactive `slice repl` shell, and master all 15 CLI commands.
 
 ---
 
@@ -9,7 +9,7 @@ This chapter is your complete day-one guide to installing, upgrading, configurin
 Slice is engineered in 100% pure Rust with **zero external C/C++ compiler dependencies** (no `cmake`, `ninja`, `python`, or multi-gigabyte V8 prebuilts required). It compiles into a single self-contained native binary (`slice` on Linux/macOS, `slice.exe` on Windows).
 
 ### 1.1 Prerequisites
-- **Rust Toolchain (`1.80+`):** Install via [rustup.rs](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` on Linux/macOS, or `rustup-init.exe` on Windows).
+- **Rust Toolchain (`1.98+`, `2024` edition):** Install via [rustup.rs](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` on Linux/macOS, or `rustup-init.exe` on Windows).
 - **Git:** To clone and pull updates from the repository.
 
 ### 1.2 One-Step Prebuilt Installer Scripts (Recommended)
@@ -69,7 +69,7 @@ slice info
 
 **Windows (PowerShell):**
 ```powershell
-cd P:\opensource\slice
+cd C:\path\to\slice
 git pull origin main
 cargo build --release
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
@@ -395,13 +395,16 @@ In Slice, when you pass `--env-file=.env` (or set `env_file = ".env"` in `slice.
 
 ---
 
-## 7. Complete CLI Reference (All 14 Subcommands)
+## 7. Complete CLI Reference (All 15 Subcommands)
 
-### 7.1 `slice init [dir] [--template=sveltekit]`
-Scaffolds a new TypeScript edge project (`slice.toml`, `slice.d.ts`, `tsconfig.json`, and `src/index.ts`) or a full-stack **SvelteKit 3 + Svelte 5 SSR** application (including `adapter-slice.js`, `svelte.config.js`, `vite.config.js`, `+page.svelte`, `+page.server.js`, and `+server.js`).
+### 7.1 `slice init [dir] [--template=cloud|sveltekit]`
+Scaffolds a new TypeScript edge project (`slice.toml`, `slice.d.ts`, `tsconfig.json`, and `src/index.ts`), a **Slice Cloud** starter project (`--template=cloud`, see [Chapter 10](./10_slice_cloud_cli.md)), or a full-stack **SvelteKit 3 + Svelte 5 SSR** application (`--template=sveltekit`, including `adapter-slice.js`, `svelte.config.js`, `vite.config.js`, `+page.svelte`, `+page.server.js`, and `+server.js`).
 ```bash
 # Default TypeScript Edge project:
 slice init ./my-service
+
+# Slice Cloud starter (function + hosted MCP server + unit test):
+slice init ./my-cloud-app --template=cloud
 
 # Full-stack SvelteKit 3 + Svelte 5 SSR template:
 slice init ./my-sveltekit-app --template=sveltekit
@@ -421,8 +424,12 @@ Executes a `.ts`/`.tsx`/`.js`/`.jsx` file, a project folder (with `package.json`
 | `--allow-read=<prefix>` | Grant read access to paths starting with `<prefix>` (comma-separated or repeatable). |
 | `--allow-write=<prefix>` | Grant write/append/mkdir/unlink access to paths starting with `<prefix>`. |
 | `--allow-net=<host:port>` | Grant outbound `fetch()` / socket access to `<host:port>` (or `*` for public internet). |
+| `--allow-private-networks` | Allow outbound requests to RFC 1918 / loopback addresses when explicitly listed in `--allow-net` (cloud metadata IPs remain permanently blocked). |
 | `--allow-exec=<binary>` | Grant `node:child_process` execution authority (`ExecCap`) for `<binary>` (comma-separated or repeatable; Deny-All by default). |
 | `--allow-env=<KEY=VAL>` | Inject `KEY=VAL` (or import `KEY` from host environment) into the isolate. |
+| `--allow-ext=<names>` | Grant access to registered host extensions (`Slice.ext.<name>.*`, comma-separated or repeatable). |
+| `--virtual-mount=<paths>` | Mount host files or directories into the isolate's read-only virtual filesystem (`guest=host` or path list). |
+| `--artifacts-dir=<dir>` | Drain guest-written VFS artifacts into `<dir>` after execution completes. |
 | `--env-file=<path>` | Load `.env` file into `process.env` / `env()` with automatic Egress DLP secret protection. |
 | `--audit-egress=<secret\|auto>` | Register `<secret>` into the Egress DLP guard (blocks raw, Base64, and Base64URL leaks), or pass `auto` to auto-discover `.env` and sensitive environment secrets without treating `"auto"` as a literal secret. |
 | `--audit-egress-file=<path>` | Register newline-delimited secrets from `<path>` into the Egress DLP guard. |
@@ -439,6 +446,7 @@ Executes a `.ts`/`.tsx`/`.js`/`.jsx` file, a project folder (with `package.json`
 | `--watch-once` | Run once, wait for a single file modification, re-execute in `< 3 ms`, and exit (ideal for CI/scripts). |
 | `--deterministic[=<seed>]` / `--no-deterministic` | Enable or disable deterministic `Math.random()`, `Date.now()`, `performance.now()`, and `fetch()` cassette replay (default seed: `42`). |
 | `--metrics` | Print microsecond instantiation, execution, total time, tier, memory bytes, and `stat` syscall count. |
+| `--json` | Emit structured JSON output (stdout, return value, metrics, and drained artifacts) for CI and automation. |
 | `--quiet` / `-q` | Suppress script `stdout` output (useful when benchmarking with `--metrics`). |
 
 **Examples:**
@@ -505,7 +513,7 @@ slice test ./tests/state_machine.test.ts --filter="rollback" --json
 ---
 
 ### 7.5 `slice serve [target] [flags]`
-Launches the multi-tenant WinterTC HTTP/1.1 `Keep-Alive`, TLS 1.3, SSE, and WebSocket MicroVM server. See [`tests/reports/latest.md`](../../tests/reports/latest.md) for live multi-worker HTTP/1.1 Keep-Alive throughput benchmarks against `Bun.serve`, `Deno.serve`, and `Node.js`.
+Launches the multi-tenant WinterTC HTTP/1.1 `Keep-Alive`, HTTP/2 (`h2` ALPN / `h2c` prior knowledge), TLS 1.3, SSE, and WebSocket MicroVM server. See [`tests/reports/latest.md`](../../tests/reports/latest.md) for live multi-worker HTTP/1.1 Keep-Alive throughput benchmarks against `Bun.serve`, `Deno.serve`, and `Node.js`.
 
 | Flag | Description |
 | :--- | :--- |
@@ -605,7 +613,7 @@ Launches an interactive **SES-Locked TypeScript/JavaScript Compartment Shell** w
 **Example REPL Session:**
 ```text
 $ slice repl
-Slice (Nexus-JS) v0.16.1 Interactive SES-Locked Compartment Shell
+Slice (Nexus-JS) v0.16.2 Interactive SES-Locked Compartment Shell
 slice(ses)> const price: number = 250 * 4;
 => 1000
 slice(ses)> fib(20)

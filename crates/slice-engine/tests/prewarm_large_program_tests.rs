@@ -65,14 +65,60 @@ fn test_issue_284_large_precompiled_program_unique_tenants_and_prewarm_program()
     .join()
     .expect("baseline thread join");
 
-    // 2. Embedder loop from #284: N = 4 threads, R = 4 prewarmed realms each, unique tenant IDs per run.
+    // 2. Measure single-threaded prewarmed unique-tenant latency (1-thread vs 1-thread) so
+    // CPU-constrained CI runners (e.g. 3-vCPU macOS Intel) do not suffer 4-way self-oversubscription.
+    let bc_seq = Arc::clone(&bytecode);
+    let caps_seq = caps.clone();
+    let mut seq_times = std::thread::spawn(move || {
+        SliceIsolate::prewarm_boa_pool(4);
+        let mut times_ms = Vec::with_capacity(4);
+        for seq in 0..4u32 {
+            let mut iso = SliceIsolate::spawn(
+                format!("fn-284-seq-{}", seq),
+                seq,
+                caps_seq.clone(),
+                50_000_000,
+                64 * 1024 * 1024,
+            );
+            let t0 = Instant::now();
+            let m = iso
+                .execute_bytecode(&bc_seq, None)
+                .expect("sequential unique-tenant execution must succeed");
+            let elapsed = t0.elapsed().as_secs_f64() * 1000.0;
+            assert!(
+                m.stdout.iter().any(|s| s.starts_with("LARGE_OK:")),
+                "unexpected stdout on seq={}: {:?}",
+                seq,
+                m.stdout
+            );
+            times_ms.push(elapsed);
+        }
+        times_ms
+    })
+    .join()
+    .expect("sequential prewarmed thread join");
+
+    seq_times.sort_by(|a, b| a.total_cmp(b));
+    let median_ms = seq_times[seq_times.len() / 2];
+    // Before #284 fix, prewarmed virgin realms fell back to `boa_engine::Script::parse` and
+    // ran ~8-15x slower than `from_slicebc_bytes` baseline. Verify 1-thread median stays well
+    // within 3.5x (generous ceiling for debug/CI runner jitter; release builds are ~1.0x).
+    assert!(
+        median_ms <= (baseline_ms * 3.5).max(baseline_ms + 150.0),
+        "expected unique-tenant prewarmed median ({:.1} ms) to avoid Script::parse cliff vs baseline ({:.1} ms); seq={:?}",
+        median_ms,
+        baseline_ms,
+        seq_times
+    );
+
+    // 3. Concurrent embedder loop from #284: N = 4 threads, R = 4 prewarmed realms each,
+    // unique tenant IDs per run (verifies thread-safety and zero cross-tenant leaks).
     let mut handles = Vec::new();
     for tid in 0..4usize {
         let bc = Arc::clone(&bytecode);
         let c = caps.clone();
         handles.push(std::thread::spawn(move || {
             SliceIsolate::prewarm_boa_pool(4);
-            let mut times_ms = Vec::with_capacity(4);
             for seq in 0..4u32 {
                 let mut iso = SliceIsolate::spawn(
                     format!("fn-284-{}-{}", tid, seq),
@@ -81,11 +127,9 @@ fn test_issue_284_large_precompiled_program_unique_tenants_and_prewarm_program()
                     50_000_000,
                     64 * 1024 * 1024,
                 );
-                let t0 = Instant::now();
                 let m = iso
                     .execute_bytecode(&bc, None)
                     .expect("unique-tenant execution must succeed");
-                let elapsed = t0.elapsed().as_secs_f64() * 1000.0;
                 assert!(
                     m.stdout.iter().any(|s| s.starts_with("LARGE_OK:")),
                     "unexpected stdout on t={} seq={}: {:?}",
@@ -93,30 +137,14 @@ fn test_issue_284_large_precompiled_program_unique_tenants_and_prewarm_program()
                     seq,
                     m.stdout
                 );
-                times_ms.push(elapsed);
             }
-            times_ms
         }));
     }
-
-    let mut all_times: Vec<f64> = Vec::new();
     for h in handles {
-        all_times.extend(h.join().expect("worker thread join"));
+        h.join().expect("worker thread join");
     }
-    all_times.sort_by(|a, b| a.total_cmp(b));
-    let median_ms = all_times[all_times.len() / 2];
-    // Before #284 fix, prewarmed virgin realms fell back to `boa_engine::Script::parse` and
-    // ran ~8-15x slower than `from_slicebc_bytes` baseline. Verify median stays well within 3x
-    // (generous ceiling for debug/CI runner jitter; release builds are ~1.0x).
-    assert!(
-        median_ms <= (baseline_ms * 3.5).max(baseline_ms + 150.0),
-        "expected unique-tenant prewarmed median ({:.1} ms) to avoid Script::parse cliff vs baseline ({:.1} ms); all={:?}",
-        median_ms,
-        baseline_ms,
-        all_times
-    );
 
-    // 3. Explicit `SliceIsolate::prewarm_program` on a worker thread with unique tenants.
+    // 4. Explicit `SliceIsolate::prewarm_program` on a worker thread with unique tenants.
     let bc_pw = Arc::clone(&bytecode);
     let caps_pw = caps.clone();
     std::thread::spawn(move || {

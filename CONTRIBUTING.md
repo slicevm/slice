@@ -25,8 +25,8 @@ Slice is organized as a Cargo workspace with 6 crates:
 - [`isolate/`](./crates/slice-engine/src/isolate): `SliceIsolate` lifecycle, 16-way sharded `EDGE_KV_SLAB`, `< 5 us` copy-on-write checkpoints, Egress DLP firewall, and Tier-0/1/2 + HTTP/WS execution entry points.
 - [`vm/`](./crates/slice-engine/src/vm): 16-byte `JsValue` layout, AST & register bytecode compiler, unboxed 64-bit numeric VM, and `SLICEBC\x01` `BoaCAS` container.
 - [`runtime/`](./crates/slice-engine/src/runtime): Warm `boa_engine` realm pool, virtual-time timer min-heap & stream reactor, Web `Worker` pool, and `wasmi` WebAssembly engine.
-- [`net/`](./crates/slice-engine/src/net): Outbound HTTP/1.1 & HTTPS `fetch()`, OCap TCP/TLS/UDP sockets, and RFC 6455 WebSocket codec.
-- [`preludes/`](./crates/slice-engine/src/preludes): 19 sharded JS micro-preludes (`00_ultra_core.js` .. `18_intl.js`), Aho-Corasick capability detector, compile-time minifier, and lazy `node:*` module loaders.
+- [`net/`](./crates/slice-engine/src/net): Outbound HTTP/1.1, HTTP/2 & HTTPS `fetch()`, OCap TCP/TLS/UDP sockets, and RFC 6455 WebSocket codec.
+- [`preludes/`](./crates/slice-engine/src/preludes): 22 sharded JS micro-preludes (`00_ultra_core.js` .. `19_process_cli.js`), Aho-Corasick capability detector, compile-time minifier, and lazy `node:*` module loaders.
 
 ---
 
