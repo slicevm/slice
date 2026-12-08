@@ -10,8 +10,9 @@ use crate::compiler::diagnostics::{
 use crate::compiler::ts_detector::program_has_ts_or_jsx;
 use crate::compiler::ts_helpers::{
     SLICE_OXC_BABEL_HELPERS, finalize_standalone_cjs_envelope,
-    has_standalone_builtin_import_or_cjs_export, inspect_ts_transform_flags,
-    lower_auto_accessors_in_js, lower_unbundled_esm_for_boa, may_contain_ts_or_jsx,
+    has_standalone_builtin_import_or_cjs_export, inspect_top_level_module_signals,
+    inspect_ts_transform_flags, lower_auto_accessors_in_js, lower_unbundled_esm_for_boa,
+    may_contain_ts_or_jsx,
 };
 use crate::linker::{
     VIRTUAL_NO_FS_DIR, rewrite_buffer_fast_paths_ast, rewrite_require_ident_ast,
@@ -383,7 +384,9 @@ pub fn strip_typescript_and_normalize(source: &str, is_ts: bool) -> String {
 }
 
 fn normalize_transpiled_module_js(js_code: String) -> String {
-    if has_standalone_builtin_import_or_cjs_export(&js_code) {
+    let sig = inspect_top_level_module_signals(&js_code);
+    if sig.has_builtin_import || sig.has_esm_default_export || sig.has_top_level_cjs_module_exports
+    {
         let mut dummy_deps = Vec::new();
         let cjs = transform_module_to_cjs(
             &js_code,
@@ -391,7 +394,14 @@ fn normalize_transpiled_module_js(js_code: String) -> String {
             None,
             &mut dummy_deps,
         );
-        return finalize_standalone_cjs_envelope(&cjs, true, rewrite_cjs_require);
+        let wrap_as_default_handler =
+            sig.has_top_level_default_export_marker && !sig.has_top_level_await;
+        return finalize_standalone_cjs_envelope(
+            &cjs,
+            true,
+            wrap_as_default_handler,
+            rewrite_cjs_require,
+        );
     }
     if js_code.contains("require(") {
         rewrite_cjs_require(&js_code)
