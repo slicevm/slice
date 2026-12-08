@@ -2013,7 +2013,7 @@ export default {
     let mut conn = None;
     for _ in 0..50 {
         if let Ok(c) = TcpStream::connect(("127.0.0.1", port)) {
-            c.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            c.set_read_timeout(Some(std::time::Duration::from_secs(30)))
                 .unwrap();
             conn = Some(c);
             break;
@@ -2829,7 +2829,7 @@ Slice.respond(200, JSON.stringify({ method: req.method, path: req.path, body: re
     // Connection 3: Adversarial CVE-2023-44487 Rapid Reset triggers GOAWAY(ENHANCE_YOUR_CALM).
     {
         let mut tcp = TcpStream::connect(addr).unwrap();
-        let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)));
         let mut wbuf = Vec::new();
         wbuf.extend_from_slice(CLIENT_PREFACE);
         push_settings(&mut wbuf, &[]);

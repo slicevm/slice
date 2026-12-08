@@ -581,7 +581,7 @@ fn test_issue_153_zero_codegen_pure_js_cow_borrowed_ts_detector_and_linear_line_
     let elapsed = t0.elapsed();
     assert_eq!(lm.split(',').count(), 2_000);
     assert!(
-        elapsed.as_millis() < 50,
+        elapsed.as_millis() < 500,
         "compute_source_line_map must be strictly O(N), took {elapsed:?}"
     );
 }

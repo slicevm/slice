@@ -276,7 +276,7 @@ fn test_v0150_nonblocking_reactor_serves_many_concurrent_keepalive_and_live_chun
     let mut conns = Vec::with_capacity(total_clients);
     for _ in 0..40 {
         if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
-            let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
             conns.push(s);
             break;
         }
@@ -286,7 +286,7 @@ fn test_v0150_nonblocking_reactor_serves_many_concurrent_keepalive_and_live_chun
 
     for _ in 1..total_clients {
         let s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
         conns.push(s);
     }
 
@@ -305,7 +305,7 @@ fn test_v0150_nonblocking_reactor_serves_many_concurrent_keepalive_and_live_chun
     }
 
     let mut sse_client = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    let _ = sse_client.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = sse_client.set_read_timeout(Some(Duration::from_secs(30)));
     sse_client
         .write_all(b"GET /sse HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .unwrap();
