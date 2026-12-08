@@ -5,6 +5,7 @@ use crate::linker::{
     VIRTUAL_NO_FS_DIR, has_esm_default_export_marker, is_builtin_module, is_jsx_runtime_builtin,
     slice_with_edits, transform_module_to_cjs,
 };
+use oxc::ast_visit::{Visit, walk};
 use std::path::Path;
 
 #[inline]
@@ -295,37 +296,265 @@ pub(crate) fn lower_auto_accessors_in_js(js_code: &str) -> String {
     slice_with_edits(js_code, 0, js_code.len(), &collector.edits)
 }
 
-/// Checks whether a standalone (non-bundled) JS module contains `export default`, CJS `module.exports`,
-/// or an ESM `import` targeting a built-in runtime module (including bare `"fs"`, `"path"`, `"crypto"`,
-/// and whitespace-less `import{join}from"path"`).
-pub(crate) fn has_standalone_builtin_import_or_cjs_export(js_code: &str) -> bool {
+/// Top-level AST signals for deciding whether standalone JS requires ESM/CJS lowering or
+/// a `__SLICE_RC` default-export handler envelope (#295).
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct TopLevelModuleSignals {
+    pub has_builtin_import: bool,
+    pub has_esm_syntax: bool,
+    pub has_esm_default_export: bool,
+    pub has_top_level_cjs_module_exports: bool,
+    pub has_top_level_default_export_marker: bool,
+    pub has_top_level_await: bool,
+}
+
+fn binding_pattern_declares_ident(pat: &oxc::ast::ast::BindingPattern<'_>, target: &str) -> bool {
+    match pat {
+        oxc::ast::ast::BindingPattern::BindingIdentifier(id) => id.name.as_str() == target,
+        oxc::ast::ast::BindingPattern::ObjectPattern(obj) => {
+            obj.properties
+                .iter()
+                .any(|p| binding_pattern_declares_ident(&p.value, target))
+                || obj
+                    .rest
+                    .as_ref()
+                    .is_some_and(|r| binding_pattern_declares_ident(&r.argument, target))
+        }
+        oxc::ast::ast::BindingPattern::ArrayPattern(arr) => {
+            arr.elements
+                .iter()
+                .flatten()
+                .any(|e| binding_pattern_declares_ident(e, target))
+                || arr
+                    .rest
+                    .as_ref()
+                    .is_some_and(|r| binding_pattern_declares_ident(&r.argument, target))
+        }
+        oxc::ast::ast::BindingPattern::AssignmentPattern(ap) => {
+            binding_pattern_declares_ident(&ap.left, target)
+        }
+    }
+}
+
+fn stmts_declare_ident(stmts: &[oxc::ast::ast::Statement<'_>], target: &str) -> bool {
+    for stmt in stmts {
+        match stmt {
+            oxc::ast::ast::Statement::VariableDeclaration(vd) => {
+                if vd
+                    .declarations
+                    .iter()
+                    .any(|d| binding_pattern_declares_ident(&d.id, target))
+                {
+                    return true;
+                }
+            }
+            oxc::ast::ast::Statement::FunctionDeclaration(f) => {
+                if f.id.as_ref().is_some_and(|id| id.name.as_str() == target) {
+                    return true;
+                }
+            }
+            oxc::ast::ast::Statement::ClassDeclaration(c)
+                if c.id.as_ref().is_some_and(|id| id.name.as_str() == target) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn params_declare_ident(params: &oxc::ast::ast::FormalParameters<'_>, target: &str) -> bool {
+    params
+        .items
+        .iter()
+        .any(|p| binding_pattern_declares_ident(&p.pattern, target))
+        || params
+            .rest
+            .as_ref()
+            .is_some_and(|r| binding_pattern_declares_ident(&r.rest.argument, target))
+}
+
+struct TopLevelModuleVisitor {
+    signals: TopLevelModuleSignals,
+    fn_depth: usize,
+    exports_shadow_depth: usize,
+    module_shadow_depth: usize,
+}
+
+impl TopLevelModuleVisitor {
+    #[inline]
+    fn is_exports_free(&self) -> bool {
+        self.exports_shadow_depth == 0
+    }
+
+    #[inline]
+    fn is_module_free(&self) -> bool {
+        self.module_shadow_depth == 0
+    }
+}
+
+impl<'a> Visit<'a> for TopLevelModuleVisitor {
+    fn visit_statement(&mut self, stmt: &oxc::ast::ast::Statement<'a>) {
+        if self.fn_depth == 0 {
+            match stmt {
+                oxc::ast::ast::Statement::ImportDeclaration(imp) => {
+                    self.signals.has_esm_syntax = true;
+                    if let Some(spec) = imp.source.value.as_str()
+                        && (is_builtin_module(spec) || is_jsx_runtime_builtin(spec))
+                    {
+                        self.signals.has_builtin_import = true;
+                    }
+                    return;
+                }
+                oxc::ast::ast::Statement::ExportDefaultDeclaration(_) => {
+                    self.signals.has_esm_syntax = true;
+                    self.signals.has_esm_default_export = true;
+                    self.signals.has_top_level_default_export_marker = true;
+                }
+                oxc::ast::ast::Statement::ExportDeclaration(_)
+                | oxc::ast::ast::Statement::ExportNamedDeclaration(_)
+                | oxc::ast::ast::Statement::ExportAllDeclaration(_) => {
+                    self.signals.has_esm_syntax = true;
+                }
+                _ => {}
+            }
+        }
+        walk::walk_statement(self, stmt);
+    }
+
+    fn visit_function(
+        &mut self,
+        func: &oxc::ast::ast::Function<'a>,
+        flags: oxc::syntax::scope::ScopeFlags,
+    ) {
+        let shadows_exports = params_declare_ident(&func.params, "exports")
+            || func
+                .body
+                .as_ref()
+                .is_some_and(|b| stmts_declare_ident(&b.statements, "exports"));
+        let shadows_module = params_declare_ident(&func.params, "module")
+            || func
+                .body
+                .as_ref()
+                .is_some_and(|b| stmts_declare_ident(&b.statements, "module"));
+        self.fn_depth += 1;
+        if shadows_exports {
+            self.exports_shadow_depth += 1;
+        }
+        if shadows_module {
+            self.module_shadow_depth += 1;
+        }
+        walk::walk_function(self, func, flags);
+        if shadows_exports {
+            self.exports_shadow_depth -= 1;
+        }
+        if shadows_module {
+            self.module_shadow_depth -= 1;
+        }
+        self.fn_depth -= 1;
+    }
+
+    fn visit_arrow_function_expression(
+        &mut self,
+        arrow: &oxc::ast::ast::ArrowFunctionExpression<'a>,
+    ) {
+        let body_declares = |target: &str| match &arrow.body {
+            oxc::ast::ast::ArrowFunctionBody::FunctionBody(b) => {
+                stmts_declare_ident(&b.statements, target)
+            }
+            _ => false,
+        };
+        let shadows_exports =
+            params_declare_ident(&arrow.params, "exports") || body_declares("exports");
+        let shadows_module =
+            params_declare_ident(&arrow.params, "module") || body_declares("module");
+        self.fn_depth += 1;
+        if shadows_exports {
+            self.exports_shadow_depth += 1;
+        }
+        if shadows_module {
+            self.module_shadow_depth += 1;
+        }
+        walk::walk_arrow_function_expression(self, arrow);
+        if shadows_exports {
+            self.exports_shadow_depth -= 1;
+        }
+        if shadows_module {
+            self.module_shadow_depth -= 1;
+        }
+        self.fn_depth -= 1;
+    }
+
+    fn visit_await_expression(&mut self, expr: &oxc::ast::ast::AwaitExpression<'a>) {
+        if self.fn_depth == 0 {
+            self.signals.has_top_level_await = true;
+        }
+        walk::walk_await_expression(self, expr);
+    }
+
+    fn visit_static_member_expression(&mut self, expr: &oxc::ast::ast::StaticMemberExpression<'a>) {
+        if let oxc::ast::ast::Expression::Identifier(obj) = &expr.object
+            && obj.name.as_str() == "module"
+            && expr.property.name.as_str() == "exports"
+            && self.is_module_free()
+        {
+            self.signals.has_top_level_cjs_module_exports = true;
+        }
+        walk::walk_static_member_expression(self, expr);
+    }
+
+    fn visit_assignment_expression(&mut self, expr: &oxc::ast::ast::AssignmentExpression<'a>) {
+        if self.is_exports_free()
+            && let oxc::ast::ast::AssignmentTarget::StaticMemberExpression(mem) = &expr.left
+            && let oxc::ast::ast::Expression::Identifier(obj) = &mem.object
+            && obj.name.as_str() == "exports"
+            && mem.property.name.as_str() == "default"
+        {
+            self.signals.has_top_level_default_export_marker = true;
+            self.signals.has_top_level_cjs_module_exports = true;
+        }
+        walk::walk_assignment_expression(self, expr);
+    }
+
+    fn visit_call_expression(&mut self, expr: &oxc::ast::ast::CallExpression<'a>) {
+        if self.is_exports_free()
+            && let oxc::ast::ast::Expression::StaticMemberExpression(callee) = &expr.callee
+            && let oxc::ast::ast::Expression::Identifier(obj) = &callee.object
+            && obj.name.as_str() == "Object"
+            && callee.property.name.as_str() == "defineProperty"
+            && expr.arguments.len() >= 2
+            && let Some(oxc::ast::ast::Expression::Identifier(arg0)) =
+                expr.arguments[0].as_expression()
+            && arg0.name.as_str() == "exports"
+            && let Some(oxc::ast::ast::Expression::StringLiteral(arg1)) =
+                expr.arguments[1].as_expression()
+            && arg1.value.as_str() == Some("default")
+        {
+            self.signals.has_top_level_default_export_marker = true;
+            self.signals.has_top_level_cjs_module_exports = true;
+        }
+        walk::walk_call_expression(self, expr);
+    }
+}
+
+/// Inspects `js_code` with a fast `memchr` pre-filter followed by a top-level Oxc AST walk
+/// so shadowed nested `exports`/`module` bindings (such as IIFE bundles) and string/comment
+/// occurrences never trigger module lowering or handler wrapping (#295).
+pub(crate) fn inspect_top_level_module_signals(js_code: &str) -> TopLevelModuleSignals {
     let bytes = js_code.as_bytes();
     if memchr::memmem::find(bytes, b"var __slice_modules =").is_some() {
-        return false;
+        return TopLevelModuleSignals::default();
     }
-    if memchr::memmem::find(bytes, b"module.exports").is_some() {
-        return true;
+    let may_have_signal = contains_ident_token(bytes, b"import")
+        || contains_ident_token(bytes, b"export")
+        || memchr::memmem::find(bytes, b"module.exports").is_some()
+        || memchr::memmem::find(bytes, b"exports.default").is_some()
+        || memchr::memmem::find(bytes, b"Object.defineProperty").is_some();
+    if !may_have_signal {
+        return TopLevelModuleSignals::default();
     }
-    for pos in memchr::memmem::find_iter(bytes, b"export") {
-        let left_ok = pos == 0 || !is_ascii_ident_byte(bytes[pos - 1]);
-        if !left_ok {
-            continue;
-        }
-        let rest = &js_code[pos + 6..];
-        let trimmed = rest.trim_start();
-        if let Some(after_def) = trimmed.strip_prefix("default")
-            && after_def
-                .as_bytes()
-                .first()
-                .is_none_or(|&b| !is_ascii_ident_byte(b))
-        {
-            return true;
-        }
-    }
-    if !contains_ident_token(bytes, b"import") {
-        return false;
-    }
-    // Parse quickly only when `import` token is present to inspect exact `ImportDeclaration` specifiers
+
     let allocator = oxc::allocator::Allocator::default();
     let parse_opts = default_oxc_parse_options();
     let ret = oxc::parser::Parser::new(
@@ -335,15 +564,24 @@ pub(crate) fn has_standalone_builtin_import_or_cjs_export(js_code: &str) -> bool
     )
     .with_options(parse_opts)
     .parse();
-    for stmt in &ret.program.body {
-        if let oxc::ast::ast::Statement::ImportDeclaration(imp) = stmt
-            && let Some(spec) = imp.source.value.as_str()
-            && (is_builtin_module(spec) || is_jsx_runtime_builtin(spec))
-        {
-            return true;
-        }
-    }
-    false
+
+    let top_shadows_exports = stmts_declare_ident(&ret.program.body, "exports");
+    let top_shadows_module = stmts_declare_ident(&ret.program.body, "module");
+    let mut visitor = TopLevelModuleVisitor {
+        signals: TopLevelModuleSignals::default(),
+        fn_depth: 0,
+        exports_shadow_depth: usize::from(top_shadows_exports),
+        module_shadow_depth: usize::from(top_shadows_module),
+    };
+    visitor.visit_program(&ret.program);
+    visitor.signals
+}
+
+/// Checks whether a standalone (non-bundled) JS module contains a top-level `export default`,
+/// unbound CJS `module.exports`, or an ESM `import` targeting a built-in runtime module.
+pub(crate) fn has_standalone_builtin_import_or_cjs_export(js_code: &str) -> bool {
+    let sig = inspect_top_level_module_signals(js_code);
+    sig.has_builtin_import || sig.has_esm_default_export || sig.has_top_level_cjs_module_exports
 }
 
 /// Fast pre-check returning `true` when `js_code` is not already a bundled `__slice_modules`
@@ -367,9 +605,10 @@ pub fn needs_unbundled_esm_lowering(js_code: &str) -> bool {
 pub(crate) fn finalize_standalone_cjs_envelope(
     cjs: &str,
     wrap_exports_preamble: bool,
+    wrap_as_default_handler: bool,
     rewrite_require_fn: fn(&str) -> String,
 ) -> String {
-    if has_esm_default_export_marker(cjs) {
+    if wrap_as_default_handler && has_esm_default_export_marker(cjs) {
         let rc_key = compute_slice_rc_hex_key(cjs);
         let direct_body = rewrite_require_fn(cjs);
         return format!(
@@ -397,10 +636,8 @@ pub fn lower_unbundled_esm_for_boa(
     if memchr::memmem::find(bytes, b"var __slice_modules =").is_some() {
         return js_code.to_string();
     }
-    let has_imp = contains_ident_token(bytes, b"import");
-    let has_exp = contains_ident_token(bytes, b"export");
-    let has_mod_exp = memchr::memmem::find(bytes, b"module.exports").is_some();
-    if !has_imp && !has_exp && !has_mod_exp {
+    let sig = inspect_top_level_module_signals(js_code);
+    if !sig.has_esm_syntax && !sig.has_top_level_cjs_module_exports {
         return if memchr::memmem::find(bytes, b"require(").is_some() {
             rewrite_require_fn(js_code)
         } else {
@@ -409,11 +646,18 @@ pub fn lower_unbundled_esm_for_boa(
     }
 
     let mut dummy_deps = Vec::new();
-    let cjs = if has_imp || has_exp {
+    let cjs = if sig.has_esm_syntax {
         transform_module_to_cjs(js_code, Path::new(VIRTUAL_NO_FS_DIR), None, &mut dummy_deps)
     } else {
         js_code.to_string()
     };
     let had_esm_transform = cjs != js_code;
-    finalize_standalone_cjs_envelope(&cjs, had_esm_transform || has_mod_exp, rewrite_require_fn)
+    let wrap_as_default_handler =
+        sig.has_top_level_default_export_marker && !sig.has_top_level_await;
+    finalize_standalone_cjs_envelope(
+        &cjs,
+        had_esm_transform || sig.has_top_level_cjs_module_exports,
+        wrap_as_default_handler,
+        rewrite_require_fn,
+    )
 }
