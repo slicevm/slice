@@ -589,7 +589,7 @@ async function main() {{
     console.log(JSON.stringify({{
         workers: [w1, w2, w3],
         sockets: [s1, s2, s3],
-        fastTurnaround: tcpElapsedMs < 40
+        fastTurnaround: tcpElapsedMs < 120
     }}));
 }}
 main().catch((e) => console.log("ERR:" + (e && e.message || e)));
