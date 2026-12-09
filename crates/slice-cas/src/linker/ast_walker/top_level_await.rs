@@ -435,8 +435,82 @@ fn wrap_script_with_completion(
     prefix: &str,
     suffix: &str,
 ) -> String {
+    wrap_script_with_completion_and_epilogue(code, program, prefix, "", suffix)
+}
+
+fn collect_binding_pattern_names(pat: &oxc::ast::ast::BindingPattern<'_>, out: &mut Vec<String>) {
+    use oxc::ast::ast::BindingPattern;
+    match pat {
+        BindingPattern::BindingIdentifier(id) => {
+            let name = id.name.as_str();
+            if !name.is_empty() && !out.iter().any(|existing| existing == name) {
+                out.push(name.to_string());
+            }
+        }
+        BindingPattern::ObjectPattern(obj) => {
+            for prop in &obj.properties {
+                collect_binding_pattern_names(&prop.value, out);
+            }
+            if let Some(rest) = &obj.rest {
+                collect_binding_pattern_names(&rest.argument, out);
+            }
+        }
+        BindingPattern::ArrayPattern(arr) => {
+            for elem in arr.elements.iter().flatten() {
+                collect_binding_pattern_names(elem, out);
+            }
+            if let Some(rest) = &arr.rest {
+                collect_binding_pattern_names(&rest.argument, out);
+            }
+        }
+        BindingPattern::AssignmentPattern(assign) => {
+            collect_binding_pattern_names(&assign.left, out);
+        }
+    }
+}
+
+fn collect_top_level_binding_names(program: &Program<'_>) -> Vec<String> {
+    let mut names = Vec::new();
+    for stmt in &program.body {
+        match stmt {
+            Statement::VariableDeclaration(decl) => {
+                for d in &decl.declarations {
+                    collect_binding_pattern_names(&d.id, &mut names);
+                }
+            }
+            Statement::FunctionDeclaration(func) => {
+                if let Some(id) = &func.id {
+                    let name = id.name.as_str();
+                    if !name.is_empty() && !names.iter().any(|existing| existing == name) {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+            Statement::ClassDeclaration(cls) => {
+                if let Some(id) = &cls.id {
+                    let name = id.name.as_str();
+                    if !name.is_empty() && !names.iter().any(|existing| existing == name) {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn wrap_script_with_completion_and_epilogue(
+    code: &str,
+    program: &Program<'_>,
+    prefix: &str,
+    epilogue: &str,
+    suffix: &str,
+) -> String {
     // Fast path: final top-level statement is an ExpressionStatement -> direct `return <expr>`.
-    if let Some(Statement::ExpressionStatement(es)) = program.body.last() {
+    if epilogue.is_empty()
+        && let Some(Statement::ExpressionStatement(es)) = program.body.last()
+    {
         let start = es.span.start as usize;
         let end = es.span.end as usize;
         if start <= end && end <= code.len() {
@@ -459,9 +533,14 @@ fn wrap_script_with_completion(
         .find(|s| !is_empty_completion_stmt(s));
 
     let Some(target_stmt) = tail_stmt else {
-        let mut out = String::with_capacity(code.len() + prefix.len() + suffix.len());
+        let mut out =
+            String::with_capacity(code.len() + prefix.len() + epilogue.len() + suffix.len() + 2);
         out.push_str(prefix);
         out.push_str(code);
+        if !epilogue.is_empty() {
+            out.push('\n');
+            out.push_str(epilogue);
+        }
         out.push_str(suffix);
         return out;
     };
@@ -470,20 +549,30 @@ fn wrap_script_with_completion(
     let mut edits = Vec::new();
     collect_completion_edits(target_stmt, &cv_var, code, false, &mut edits);
     if edits.is_empty() {
-        let mut out = String::with_capacity(code.len() + prefix.len() + suffix.len());
+        let mut out =
+            String::with_capacity(code.len() + prefix.len() + epilogue.len() + suffix.len() + 2);
         out.push_str(prefix);
         out.push_str(code);
+        if !epilogue.is_empty() {
+            out.push('\n');
+            out.push_str(epilogue);
+        }
         out.push_str(suffix);
         return out;
     }
 
     let rewritten = apply_completion_edits(code, edits);
-    let mut out = String::with_capacity(rewritten.len() + prefix.len() + suffix.len() + 48);
+    let mut out =
+        String::with_capacity(rewritten.len() + prefix.len() + epilogue.len() + suffix.len() + 48);
     out.push_str(prefix);
     out.push_str("var ");
     out.push_str(&cv_var);
     out.push_str(";\n");
     out.push_str(&rewritten);
+    if !epilogue.is_empty() {
+        out.push('\n');
+        out.push_str(epilogue);
+    }
     out.push_str("\nreturn ");
     out.push_str(&cv_var);
     out.push(';');
@@ -524,6 +613,34 @@ pub fn wrap_top_level_await_script(code: &str) -> Option<String> {
         code,
         &program,
         "globalThis.__slice_tla_st = 0;\nglobalThis.__slice_tla_v = undefined;\n(async function() {\n",
+        "\n})().then(function(__v) { globalThis.__slice_tla_st = 1; globalThis.__slice_tla_v = __v; }, function(__e) { globalThis.__slice_tla_st = 2; globalThis.__slice_tla_v = __e; });\n",
+    ))
+}
+
+/// Like [`wrap_top_level_await_script`], but also persists top-level `const`/`let`/`var`/`function`/`class`
+/// declarations onto `globalThis` so subsequent `SliceSession::eval_step` turns can reference bindings
+/// created inside a top-level `await` step (`#308`).
+pub fn wrap_session_top_level_await_script(code: &str) -> Option<String> {
+    memchr::memmem::find(code.as_bytes(), b"await")?;
+    let allocator = oxc::allocator::Allocator::default();
+    let program = parse_ts_module_or_script(&allocator, code)?;
+    if !program.body.iter().any(stmt_has_tla) {
+        return None;
+    }
+    let names = collect_top_level_binding_names(&program);
+    let mut epilogue = String::new();
+    for name in &names {
+        epilogue.push_str("globalThis.");
+        epilogue.push_str(name);
+        epilogue.push_str(" = ");
+        epilogue.push_str(name);
+        epilogue.push_str(";\n");
+    }
+    Some(wrap_script_with_completion_and_epilogue(
+        code,
+        &program,
+        "globalThis.__slice_tla_st = 0;\nglobalThis.__slice_tla_v = undefined;\n(async function() {\n",
+        &epilogue,
         "\n})().then(function(__v) { globalThis.__slice_tla_st = 1; globalThis.__slice_tla_v = __v; }, function(__e) { globalThis.__slice_tla_st = 2; globalThis.__slice_tla_v = __e; });\n",
     ))
 }

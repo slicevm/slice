@@ -136,3 +136,46 @@ Unlike container or VM sandboxes that require slow disk snapshots or external pr
 
 - **`< 5 us` State Rollbacks (`Slice.checkpoint()` / `Slice.restore()`)**: Snapshot in-memory VFS files and `Slice.kv` state before executing an experimental LLM branch; if the branch fails or violates policy, roll back all side effects in under 5 microseconds.
 - **Streaming Egress Secret DLP (`--audit-egress=auto` / `auditSecrets`)**: Blocks exfiltration of registered secrets across `stdout`, `returnValue`, `fetch()`, WebSockets, and sockets -- even if obfuscated in hex, URL-encoding, or Base64/Base64URL.
+
+---
+
+## 5. Rust Embedder Code Mode: `HostToolSet` & Stateful `SliceSession`
+
+Rust applications embedding `slice-engine` directly can expose typed JSON host callbacks (`HostToolSet`) and run multi-turn stateful agent loops (`SliceSession`) without giving untrusted guest code raw credentials or ambient network access:
+
+```rust
+use serde_json::json;
+use slice_engine::{HostToolSet, SessionConfig, SliceSession};
+use slice_sandbox::CapabilityToken;
+use std::sync::Arc;
+
+let tools = Arc::new(
+    HostToolSet::new().async_tool("lookupOrder", |_ctx, arg| async move {
+        let id = arg["id"].as_i64().unwrap_or(0);
+        Ok(json!({ "id": id, "total": id * 10 }))
+    }),
+);
+
+let caps = CapabilityToken::pure_compute()
+    .with_virtual_mount("/work")
+    .with_extension("tools");
+
+let mut session = SliceSession::new(
+    SessionConfig::new("agent-tenant-1")
+        .with_capabilities(caps)
+        .with_fuel_limit(5_000_000)
+        .with_step_fuel_limit(250_000)
+        .with_auto_rollback(true)
+        .with_host_tools(tools)
+        .with_input("orderId", json!(42)),
+);
+
+let turn1 = session.eval_step("const order = await lookupOrder({ id: orderId }); order.total");
+let turn2 = session.eval_step("order.total * 2");
+assert!(turn1.ok && turn2.ok);
+assert_eq!(turn2.return_json.as_deref(), Some("840"));
+```
+
+- **Fail-closed OCap gating**: Unregistered or ungranted tool calls fail closed with `ERR_SLICE_EXT_DENIED` (supports both namespace-wide `with_extension("tools")` and per-tool `with_extension("tools.lookupOrder")`).
+- **Automatic `< 5 us` rollback on trap**: With `.with_auto_rollback(true)` and `.with_step_fuel_limit(...)`, a runaway or throwing turn automatically rolls back VFS + `Slice.kv` mutations while preserving remaining cumulative session fuel for retries.
+- **Strict cross-session isolation**: Multiple `SliceSession` instances interleaved on the same thread maintain completely private realms, VFS trees, and `Slice.kv` partitions.

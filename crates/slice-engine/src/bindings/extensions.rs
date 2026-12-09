@@ -48,8 +48,8 @@ pub(crate) fn current_thread_park_waker() -> Waker {
     THREAD_PARK_WAKER.with(Waker::clone)
 }
 
-/// Converts a completed host extension call result into a JS value (enforcing `max_result_bytes`,
-/// isolate memory accounting, and `ExtError::Denied` OCap error formatting).
+/// Converts a completed host extension call result into a JS value (enforcing Ring 4 Egress DLP,
+/// `max_result_bytes`, isolate memory accounting, and `ExtError::Denied` OCap error formatting).
 pub(crate) fn convert_ext_call_result(
     call_res: Result<ExtValue, ExtError>,
     tenant_id: &str,
@@ -57,16 +57,21 @@ pub(crate) fn convert_ext_call_result(
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsResult<boa_engine::JsValue> {
     match call_res {
-        Ok(val) => ext_value_to_js_val(val, max_result_bytes, context),
+        Ok(val) => {
+            scan_ext_value_dlp(tenant_id, &val, context)?;
+            ext_value_to_js_val(val, max_result_bytes, context)
+        }
         Err(ExtError::Denied(denied_target)) => Err(deny_extension_ocap(
             tenant_id.to_string(),
             denied_target,
             None,
             context,
         )),
-        Err(err) => Err(boa_engine::JsNativeError::error()
-            .with_message(err.to_string())
-            .into()),
+        Err(err) => {
+            let msg = err.to_string();
+            scan_ext_str_dlp(tenant_id, &msg, context)?;
+            Err(boa_engine::JsNativeError::error().with_message(msg).into())
+        }
     }
 }
 
@@ -91,7 +96,32 @@ fn charge_extension_fuel(ops: u64, context: &mut boa_engine::Context) -> boa_eng
     Ok(())
 }
 
-fn scan_ext_arg_dlp(
+fn scan_ext_str_dlp(
+    tenant_id: &str,
+    payload: &str,
+    context: &mut boa_engine::Context,
+) -> boa_engine::JsResult<()> {
+    let has_secrets = BOA_EGRESS_SECRETS.with(|s| !s.borrow().is_empty());
+    if !has_secrets {
+        return Ok(());
+    }
+    let leaked = BOA_EGRESS_SECRETS.with(|secrets_cell| {
+        let secrets = secrets_cell.borrow();
+        verify_egress_secrets_slice(tenant_id, &secrets, payload).is_err()
+    });
+    if leaked {
+        let violation = SandboxViolation::EgressSecretLeakBlocked {
+            tenant_id: tenant_id.to_string(),
+        };
+        let msg = violation.to_string();
+        record_boa_violation_once(violation);
+        trip_isolate_oom_limits(context);
+        return Err(boa_engine::JsNativeError::error().with_message(msg).into());
+    }
+    Ok(())
+}
+
+fn scan_ext_value_dlp(
     tenant_id: &str,
     arg: &ExtValue,
     context: &mut boa_engine::Context,
@@ -299,12 +329,7 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
             let Some(ext) = ext_opt else {
                 return Err(deny_extension_ocap(tenant_id, target, None, context));
             };
-            let Some(method_spec) = ext
-                .methods()
-                .iter()
-                .find(|m| m.name == method_name)
-                .copied()
-            else {
+            let Some(method_spec) = ext.lookup_method(&method_name) else {
                 return Err(deny_extension_ocap(tenant_id, target, None, context));
             };
 
@@ -335,7 +360,7 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
             charge_extension_fuel(fuel_cost, context)?;
 
             // 7. Ring 4 Egress DLP scan on outgoing argument.
-            scan_ext_arg_dlp(&tenant_id, &arg_val, context)?;
+            scan_ext_value_dlp(&tenant_id, &arg_val, context)?;
 
             // 8. Build ExtCallCtx with remaining wall-clock deadline & interrupt cancel token.
             let deadline = BOA_ACTIVE_DEADLINE.with(|d| d.get());
@@ -452,12 +477,12 @@ pub(crate) fn register_extension_host_functions(ctx: &mut boa_engine::Context) {
                 if let Some(ext) = reg.borrow().as_ref().and_then(|r| r.get(&ext_name)) {
                     BOA_ALLOWED_EXTENSIONS.with(|grants| {
                         let g = grants.borrow();
-                        for m in ext.methods() {
-                            let target = format!("{ext_name}.{}", m.name);
+                        for m_name in ext.list_method_names() {
+                            let target = format!("{ext_name}.{m_name}");
                             if g.iter()
                                 .any(|grant| extension_grant_matches(&target, grant))
                             {
-                                methods.push(m.name.to_string());
+                                methods.push(m_name);
                             }
                         }
                     });
