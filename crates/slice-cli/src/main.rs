@@ -107,6 +107,7 @@ fn cli_entrypoint() -> Result<()> {
         "serve" => cmd_serve(&args[2..]),
         "mcp" => cmd_mcp(&args[2..]),
         "cloud" => cmd_cloud(&args[2..]),
+        "upgrade" => cmd_upgrade(&args[2..]),
         "repl" => cmd_repl(),
         "doctor" => cmd_doctor(),
         "microvm-bench" => cmd_microvm_bench(&args[2..]),
@@ -139,6 +140,24 @@ fn cmd_cloud(args: &[String]) -> Result<()> {
 #[cfg(not(feature = "cloud"))]
 fn cmd_cloud(_args: &[String]) -> Result<()> {
     eprintln!("this build has no cloud support");
+    LAST_CLI_EXIT_CODE.store(2, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+#[cfg(feature = "cloud")]
+fn cmd_upgrade(args: &[String]) -> Result<()> {
+    let code = slice_cloud::upgrade::cmd_upgrade(args);
+    if code != 0 {
+        LAST_CLI_EXIT_CODE.store(code, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "cloud"))]
+fn cmd_upgrade(_args: &[String]) -> Result<()> {
+    eprintln!(
+        "this build has no network upgrade support; see https://slicevm.com/docs/cli/install/"
+    );
     LAST_CLI_EXIT_CODE.store(2, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
