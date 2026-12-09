@@ -103,24 +103,28 @@ pub fn invoke_function_local(
     );
 
     let mut caps = CapabilityToken::pure_compute();
-    for host in &cfg.allow_net {
+    for host in cfg.effective_allow_net() {
         caps = caps.with_net_host(host.clone());
     }
+
+    let fuel = cfg.effective_fuel();
+    let memory_bytes = cfg.effective_memory_kb().saturating_mul(1024);
+    let timeout_ms = cfg.effective_timeout_ms();
 
     let mut isolate = SliceIsolate::spawn(
         format!("cloud-local-{}", fn_name),
         1,
         caps,
-        cfg.fuel,
-        cfg.memory_kb.saturating_mul(1024),
+        fuel,
+        memory_bytes,
     );
-    isolate.set_wall_clock_limit_ms(Some(cfg.timeout_ms));
+    isolate.set_wall_clock_limit_ms(Some(timeout_ms));
 
     let opts = SandboxEvalOptions {
-        fuel: Some(cfg.fuel),
-        memory_bytes: Some(cfg.memory_kb.saturating_mul(1024)),
-        timeout_ms: Some(cfg.timeout_ms),
-        allow_net: cfg.allow_net.clone(),
+        fuel: Some(fuel),
+        memory_bytes: Some(memory_bytes),
+        timeout_ms: Some(timeout_ms),
+        allow_net: cfg.effective_allow_net().to_vec(),
         ..Default::default()
     };
 
