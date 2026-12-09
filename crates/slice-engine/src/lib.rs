@@ -61,15 +61,16 @@ pub use event_loop::{
     reset_fetch_reactor_telemetry, reset_virtual_time_warped_ms, virtual_time_warped_ms,
 };
 pub use extensions::{
-    ExtCallCtx, ExtError, ExtFuture, ExtMethod, ExtResult, ExtValue, ExtensionRegistry,
-    HostExtensionAdapter, SliceExtension, SliceHostExtension,
+    AsyncHostToolFn, ExtCallCtx, ExtError, ExtFuture, ExtMethod, ExtResult, ExtValue,
+    ExtensionRegistry, HOST_TOOLS_EXTENSION_NAME, HostExtensionAdapter, HostToolConfig,
+    HostToolSet, SliceExtension, SliceHostExtension, SyncHostToolFn, is_valid_code_mode_identifier,
 };
 pub use intrinsics::{base64_decode, base64_encode};
 pub use isolate::{
     DrainLimits, DrainReport, DrainedFile, ExecutionMetrics, HttpExecutionOutcome, HttpFastOutcome,
     HttpRequestContext, IsolateInterruptHandle, LiveHttpStreamGuard, LiveHttpStreamWriter,
-    SandboxEvalOptions, SandboxEvalOutcome, SkipReason, SkippedFile, SliceIsolate,
-    run_source_isolated,
+    SandboxEvalOptions, SandboxEvalOutcome, SessionConfig, SessionStepOptions, SessionStepOutcome,
+    SkipReason, SkippedFile, SliceIsolate, SliceSession, run_source_isolated,
 };
 pub use outbound_http::{
     ChunkedBodyDecoder, MAX_OUTBOUND_BODY_BYTES, MAX_OUTBOUND_HEADER_BYTES,

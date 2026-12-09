@@ -101,6 +101,19 @@ impl SliceIsolate {
         if has_kv_kw {
             ensure_realm_kv_sandbox(&mut realm);
         }
+        if let Err(v) = self.bind_code_mode_globals(&mut realm) {
+            BOA_VIOLATION.with(|slot| *slot.borrow_mut() = Some(v));
+            let res = self.finish_boa_compartment_execution(
+                realm,
+                flags,
+                is_http_req,
+                has_next_tick,
+                false,
+                Ok(boa_engine::JsValue::undefined()),
+            );
+            unwind_guard.disarm();
+            return res;
+        }
         let mut should_check_ses = rc_key_opt.is_none();
         let mut owned_scoped_code = String::new();
         let mut _scoped_active_src_guard: Option<ActiveSourceSliceGuard> = None;
@@ -239,8 +252,11 @@ impl SliceIsolate {
             realm.has_pending_wu = false;
         }
 
+        let has_code_mode_globals =
+            !self.host_tool_names.is_empty() || self.code_mode_inputs.is_some();
         let has_next_tick = (header.feature_flags & BOACAS_FLAG_HAS_NEXT_TICK) != 0;
-        if is_cold_bare_realm && header.approach_kind >= 1 && !precompiled_slice.is_empty() {
+        let effective_cold_bare = is_cold_bare_realm && !has_code_mode_globals;
+        if effective_cold_bare && header.approach_kind >= 1 && !precompiled_slice.is_empty() {
             if self.deterministic_seed.is_some() {
                 ensure_realm_det_funcs(&mut realm);
             }
@@ -295,6 +311,19 @@ impl SliceIsolate {
         if (header.feature_flags & BOACAS_FLAG_HAS_KV_SANDBOX) != 0 {
             ensure_realm_kv_sandbox(&mut realm);
         }
+        if let Err(v) = self.bind_code_mode_globals(&mut realm) {
+            BOA_VIOLATION.with(|slot| *slot.borrow_mut() = Some(v));
+            let res = self.finish_boa_compartment_execution(
+                realm,
+                flags,
+                is_http_req,
+                has_next_tick,
+                false,
+                Ok(boa_engine::JsValue::undefined()),
+            );
+            unwind_guard.disarm();
+            return res;
+        }
 
         self.apply_boa_realm_runtime_limits(&mut realm);
         let (eval_res, should_check_ses) = crate::boacas::eval_boacas_on_realm(
@@ -303,7 +332,7 @@ impl SliceIsolate {
             precompiled_slice,
             fallback_js_bytes,
             is_http_req,
-            is_cold_bare_realm,
+            effective_cold_bare,
         );
 
         let has_ses_flag = (header.feature_flags & BOACAS_FLAG_NEEDS_SES_CHECK) != 0;

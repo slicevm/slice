@@ -16,6 +16,7 @@ pub(crate) mod exec_bytecode;
 pub(crate) mod exec_llint;
 pub(crate) mod http_and_ws;
 pub(crate) mod kv_and_sandbox;
+pub mod session;
 pub mod state_and_kv;
 pub(crate) mod vfs_drain;
 
@@ -24,6 +25,7 @@ pub use self::http_and_ws::{
     LiveHttpStreamWriter,
 };
 pub use self::kv_and_sandbox::{SandboxEvalOptions, SandboxEvalOutcome};
+pub use self::session::{SessionConfig, SessionStepOptions, SessionStepOutcome, SliceSession};
 pub use self::vfs_drain::{DrainLimits, DrainReport, DrainedFile, SkipReason, SkippedFile};
 
 use crate::parser_and_compiler::compile_source_to_bytecode;
@@ -131,6 +133,8 @@ pub struct SliceIsolate {
     pub(crate) active_wall_deadline: Option<std::time::Instant>,
     pub(crate) interrupt_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) extensions: Option<crate::extensions::ExtensionRegistry>,
+    pub(crate) host_tool_names: Vec<String>,
+    pub(crate) code_mode_inputs: Option<serde_json::Map<String, serde_json::Value>>,
     pub denied_capabilities: Vec<String>,
     pub(crate) artifact_limits: Option<(String, DrainLimits)>,
     pub(crate) isolate_globals_per_eval: bool,
@@ -180,6 +184,8 @@ impl SliceIsolate {
             active_wall_deadline: None,
             interrupt_flag: None,
             extensions: None,
+            host_tool_names: Vec::new(),
+            code_mode_inputs: None,
             denied_capabilities: Vec::new(),
             artifact_limits: None,
             isolate_globals_per_eval: false,
@@ -213,6 +219,64 @@ impl SliceIsolate {
     #[inline]
     pub fn set_extensions(&mut self, extensions: Option<crate::extensions::ExtensionRegistry>) {
         self.extensions = extensions;
+    }
+
+    /// Attaches an ergonomic [`crate::extensions::HostToolSet`] for AI Code Mode (`#307`).
+    ///
+    /// Registers the tool set under `Slice.ext.tools` (preserving any other extensions already
+    /// registered on this isolate) and binds every registered tool name directly onto `globalThis`
+    /// so guest code can call `lookupOrder({ id: 42 })` or `await fetchCustomer({ id: 7 })`
+    /// without boilerplate, while still enforcing deny-by-default `with_extension("tools")` /
+    /// `with_extension("tools.<name>")` capability checks, fuel/memory ceilings, and Egress DLP.
+    pub fn set_host_tools(&mut self, tools: std::sync::Arc<crate::extensions::HostToolSet>) {
+        self.host_tool_names = tools.tool_names();
+        let mut reg = self.extensions.take().unwrap_or_default();
+        reg.register(tools);
+        self.extensions = Some(reg);
+    }
+
+    /// Replaces the typed JSON `inputs` bound into the guest global scope before execution (`#307`).
+    pub fn set_inputs(&mut self, inputs: serde_json::Map<String, serde_json::Value>) {
+        if inputs.is_empty() {
+            self.code_mode_inputs = None;
+        } else {
+            self.code_mode_inputs = Some(inputs);
+        }
+    }
+
+    /// Inserts or replaces a single named JSON input bound into the guest global scope (`#307`).
+    pub fn set_input(&mut self, name: impl Into<String>, value: serde_json::Value) {
+        let key = name.into();
+        if !crate::extensions::is_valid_code_mode_identifier(&key) {
+            return;
+        }
+        self.code_mode_inputs
+            .get_or_insert_with(serde_json::Map::new)
+            .insert(key, value);
+    }
+
+    /// Clears all host-provided JSON inputs on this isolate.
+    #[inline]
+    pub fn clear_inputs(&mut self) {
+        self.code_mode_inputs = None;
+    }
+
+    /// Compiles and executes TypeScript/JavaScript in AI Code Mode (always using the full ES2024+
+    /// Tier-1 VM so host tool callbacks and typed `inputs` globals are visible, and capturing
+    /// `last_return_json()` automatically).
+    pub fn execute_code_mode(
+        &mut self,
+        source: &str,
+    ) -> Result<ExecutionMetrics, SandboxViolation> {
+        let prev_tier = crate::boacas::active_tier_override();
+        crate::boacas::set_thread_tier_override(Some(1));
+        let prev_capture = self.capture_return_json;
+        self.capture_return_json = true;
+        let bytecode = compile_source_to_bytecode(source);
+        let res = self.execute_bytecode(&bytecode, None);
+        crate::boacas::set_thread_tier_override(prev_tier);
+        self.capture_return_json = prev_capture;
+        res
     }
 
     /// Configures write-time artifact caps (`max_files`, `max_file_bytes`, `max_total_bytes`,

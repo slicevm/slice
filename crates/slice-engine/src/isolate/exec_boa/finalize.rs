@@ -23,13 +23,37 @@ impl SliceIsolate {
     #[inline]
     pub(crate) fn finish_boa_compartment_execution(
         &mut self,
+        realm: WarmBoaRealm,
+        flags: BoaSessionFlags,
+        is_http_req: bool,
+        has_next_tick: bool,
+        check_ses: bool,
+        eval_res: boa_engine::JsResult<boa_engine::JsValue>,
+    ) -> Result<JsValue, SandboxViolation> {
+        self.finish_boa_compartment_execution_inner(
+            realm,
+            flags,
+            is_http_req,
+            has_next_tick,
+            check_ses,
+            eval_res,
+            false,
+        )
+        .1
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_boa_compartment_execution_inner(
+        &mut self,
         mut realm: WarmBoaRealm,
         flags: BoaSessionFlags,
         is_http_req: bool,
         has_next_tick: bool,
         check_ses: bool,
         mut eval_res: boa_engine::JsResult<boa_engine::JsValue>,
-    ) -> Result<JsValue, SandboxViolation> {
+        keep_realm: bool,
+    ) -> (Option<WarmBoaRealm>, Result<JsValue, SandboxViolation>) {
         if let Err(ref err) = eval_res
             && let Some(boa_engine::EngineError::RuntimeLimit(rl)) = err.as_engine()
         {
@@ -306,8 +330,9 @@ impl SliceIsolate {
             pending_violation = Some(ocap_v);
         }
 
-        let quarantine_mutated_globals =
-            if let Some((g_before, c_before)) = realm.pre_eval_global_sig.take() {
+        let quarantine_mutated_globals = !self.host_tool_names.is_empty()
+            || self.code_mode_inputs.is_some()
+            || if let Some((g_before, c_before)) = realm.pre_eval_global_sig.take() {
                 let g = realm.ctx.global_object();
                 let g_after = crate::boa_realm::proto_sig(&g);
                 let c_after = g
@@ -321,7 +346,7 @@ impl SliceIsolate {
             };
 
         let wu_queued = BOA_WAIT_UNTIL_COUNT.with(|c| c.get());
-        let clear_wu_and_release = |mut r: WarmBoaRealm| {
+        let finalize_realm = |mut r: WarmBoaRealm| -> Option<WarmBoaRealm> {
             BOA_FUEL_BUDGET.with(|f| f.set((0, u64::MAX)));
             BOA_KV_MEM_BUDGET.with(|m| m.set((0, usize::MAX)));
             if wu_queued > 0 || r.has_pending_wu {
@@ -329,10 +354,14 @@ impl SliceIsolate {
                 r.has_pending_wu = false;
                 BOA_WAIT_UNTIL_COUNT.with(|c| c.set(0));
             }
-            if quarantine_mutated_globals {
+            if keep_realm {
+                Some(r)
+            } else if quarantine_mutated_globals {
                 drop(r);
+                None
             } else {
                 release_warm_boa_realm(r);
+                None
             }
         };
 
@@ -342,10 +371,13 @@ impl SliceIsolate {
             BOA_KV_MEM_BUDGET.with(|m| m.set((0, usize::MAX)));
             BOA_WAIT_UNTIL_COUNT.with(|c| c.set(0));
             drop(realm);
-            return Err(SandboxViolation::IntrinsicMutationBlocked {
-                tenant_id: self.compartment.tenant_id.clone(),
-                intrinsic: ses_mutated_target,
-            });
+            return (
+                None,
+                Err(SandboxViolation::IntrinsicMutationBlocked {
+                    tenant_id: self.compartment.tenant_id.clone(),
+                    intrinsic: ses_mutated_target,
+                }),
+            );
         }
         if (final_exec_dirty & crate::boa_realm::EXEC_DIRTY_CHILD_FUEL) != 0 {
             let child_fuel_delta = crate::boa_realm::BOA_CHILD_FUEL_USED.with(|f| f.replace(0));
@@ -374,22 +406,22 @@ impl SliceIsolate {
                 self.compartment.fuel_consumed = self.compartment.fuel_limit;
                 *limit = self.compartment.fuel_limit;
             }
-            clear_wu_and_release(realm);
-            return Err(violation);
+            let returned = finalize_realm(realm);
+            return (returned, Err(violation));
         }
         let wasm_fuel = BOA_FUEL_BUDGET.with(|f| f.replace((0, u64::MAX)).0);
         if wasm_fuel > 0
             && let Err(v) = self.compartment.consume_fuel(wasm_fuel)
         {
-            clear_wu_and_release(realm);
-            return Err(v);
+            let returned = finalize_realm(realm);
+            return (returned, Err(v));
         }
         if loop_iters > 0
             && let Err(v) = self.compartment.consume_fuel(loop_iters)
         {
             self.compartment.fuel_consumed = self.compartment.fuel_limit;
-            clear_wu_and_release(realm);
-            return Err(v);
+            let returned = finalize_realm(realm);
+            return (returned, Err(v));
         }
         let final_total_used = BOA_KV_MEM_BUDGET.with(|m| m.replace((0, usize::MAX)).0);
         let final_net_used = final_total_used.saturating_sub(baseline_mem_used);
@@ -401,8 +433,8 @@ impl SliceIsolate {
                     .compartment
                     .memory_used_bytes
                     .max(baseline_mem_used.saturating_add(combined_used));
-                clear_wu_and_release(realm);
-                return Err(v);
+                let returned = finalize_realm(realm);
+                return (returned, Err(v));
             }
         } else {
             self.compartment.memory_used_bytes = baseline_mem_used.saturating_add(combined_used);
@@ -410,8 +442,8 @@ impl SliceIsolate {
 
         self.last_return_json = None;
         if let Some(err_str) = uncaught_err_opt {
-            clear_wu_and_release(realm);
-            return Ok(JsValue::str(err_str));
+            let returned = finalize_realm(realm);
+            return (returned, Ok(JsValue::str(err_str)));
         }
         if !is_http_req && (wu_queued > 0 || realm.has_pending_wu) {
             call_realm_ctl(&mut realm, REALM_CTL_RESET_WU, false);
@@ -461,11 +493,15 @@ impl SliceIsolate {
             }
         };
 
-        if quarantine_mutated_globals {
+        let returned = if keep_realm {
+            Some(realm)
+        } else if quarantine_mutated_globals {
             drop(realm);
+            None
         } else {
             release_warm_boa_realm(realm);
-        }
-        result
+            None
+        };
+        (returned, result)
     }
 }

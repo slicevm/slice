@@ -668,7 +668,10 @@ impl SliceIsolate {
         limits.set_wall_clock_limit_ms(self.max_wall_clock_ms);
         limits.set_recursion_limit(512);
         realm.ctx.set_interrupt_flag(self.interrupt_flag.clone());
-        if self.isolate_globals_per_eval {
+        let isolate_globals = self.isolate_globals_per_eval
+            || !self.host_tool_names.is_empty()
+            || self.code_mode_inputs.is_some();
+        if isolate_globals {
             let g = realm.ctx.global_object();
             let g_sig = crate::boa_realm::proto_sig(&g);
             let c_sig = g
@@ -680,6 +683,59 @@ impl SliceIsolate {
         } else {
             realm.pre_eval_global_sig = None;
         }
+    }
+
+    /// Binds registered [`crate::extensions::HostToolSet`] callbacks and typed JSON `inputs`
+    /// onto `realm`'s `globalThis` so AI Code Mode scripts can invoke them directly (`#307`).
+    pub(crate) fn bind_code_mode_globals(
+        &mut self,
+        realm: &mut WarmBoaRealm,
+    ) -> Result<(), slice_sandbox::SandboxViolation> {
+        if self.host_tool_names.is_empty() && self.code_mode_inputs.is_none() {
+            return Ok(());
+        }
+        let global = realm.ctx.global_object();
+        if !self.host_tool_names.is_empty()
+            && let Ok(slice_val) = global.get(boa_engine::js_string!("Slice"), &mut realm.ctx)
+            && let Some(slice_obj) = slice_val.as_object()
+            && let Ok(ext_val) = slice_obj.get(boa_engine::js_string!("ext"), &mut realm.ctx)
+            && let Some(ext_obj) = ext_val.as_object()
+            && let Ok(tools_val) = ext_obj.get(
+                boa_engine::js_string!(crate::extensions::HOST_TOOLS_EXTENSION_NAME),
+                &mut realm.ctx,
+            )
+            && let Some(tools_obj) = tools_val.as_object()
+        {
+            for name in &self.host_tool_names {
+                if !crate::extensions::is_valid_code_mode_identifier(name) {
+                    continue;
+                }
+                let js_name = boa_engine::js_string!(name.as_str());
+                if let Ok(fn_val) = tools_obj.get(js_name.clone(), &mut realm.ctx) {
+                    let _ = global.set(js_name, fn_val, false, &mut realm.ctx);
+                }
+            }
+        }
+        if let Some(ref inputs) = self.code_mode_inputs {
+            for (key, json_val) in inputs {
+                if !crate::extensions::is_valid_code_mode_identifier(key) {
+                    continue;
+                }
+                let approx_bytes = serde_json::to_vec(json_val).map(|b| b.len()).unwrap_or(0);
+                if approx_bytes > 0 {
+                    self.compartment.alloc_memory(approx_bytes)?;
+                }
+                if let Ok(js_val) = boa_engine::JsValue::from_json(json_val, &mut realm.ctx) {
+                    let _ = global.set(
+                        boa_engine::js_string!(key.as_str()),
+                        js_val,
+                        false,
+                        &mut realm.ctx,
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     #[inline]

@@ -167,6 +167,18 @@ pub trait SliceExtension: Send + Sync + 'static {
     /// Static list of methods exposed by this extension.
     fn methods(&self) -> &'static [ExtMethod];
 
+    /// Dynamic method descriptor lookup (defaults to searching [`Self::methods`]).
+    /// Allows dynamic registries such as [`HostToolSet`] to register runtime tool names
+    /// without leaking `'static` strings.
+    fn lookup_method(&self, name: &str) -> Option<ExtMethod> {
+        self.methods().iter().find(|m| m.name == name).copied()
+    }
+
+    /// Dynamic method name listing for `__slice_ext_list_methods` (defaults to [`Self::methods`]).
+    fn list_method_names(&self) -> Vec<String> {
+        self.methods().iter().map(|m| m.name.to_string()).collect()
+    }
+
     /// Synchronous method handler (invoked when `ExtMethod::is_async == false`).
     fn call(&self, ctx: &ExtCallCtx, method: &str, arg: ExtValue) -> ExtResult {
         let _ = (ctx, method, arg);
@@ -320,6 +332,441 @@ impl<H: SliceHostExtension> SliceExtension for HostExtensionAdapter<H> {
                     "status": status,
                     "bytes": output,
                 })))
+            }
+        }
+    }
+}
+
+/// Extension namespace used by [`HostToolSet`] (`Slice.ext.tools.<name>` and top-level `<name>`).
+pub const HOST_TOOLS_EXTENSION_NAME: &str = "tools";
+
+/// Returns `true` if `name` is a safe ASCII ECMAScript identifier that can be bound directly onto
+/// `globalThis` for AI Code Mode host tools or typed `inputs` without shadowing JS keywords or
+/// core runtime globals.
+pub fn is_valid_code_mode_identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_alphabetic() || first == b'_' || first == b'$') {
+        return false;
+    }
+    if !bytes[1..]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    {
+        return false;
+    }
+    !matches!(
+        name,
+        "await"
+            | "break"
+            | "case"
+            | "catch"
+            | "class"
+            | "const"
+            | "continue"
+            | "debugger"
+            | "default"
+            | "delete"
+            | "do"
+            | "else"
+            | "enum"
+            | "export"
+            | "extends"
+            | "false"
+            | "finally"
+            | "for"
+            | "function"
+            | "if"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "let"
+            | "new"
+            | "null"
+            | "return"
+            | "static"
+            | "super"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeof"
+            | "undefined"
+            | "var"
+            | "void"
+            | "while"
+            | "with"
+            | "yield"
+            | "eval"
+            | "arguments"
+            | "globalThis"
+            | "Slice"
+            | "Object"
+            | "Function"
+            | "Array"
+            | "Promise"
+            | "Error"
+            | "Reflect"
+            | "Proxy"
+            | "JSON"
+            | "Math"
+            | "console"
+            | "process"
+            | "Buffer"
+    )
+}
+
+/// Resource and policy configuration for a single JSON host tool registered in [`HostToolSet`].
+#[derive(Debug, Clone, Copy)]
+pub struct HostToolConfig {
+    pub max_arg_bytes: usize,
+    pub max_result_bytes: usize,
+    pub base_fuel_cost: u64,
+    pub fuel_per_byte: u64,
+    pub deterministic: bool,
+    pub allow_in_checkpoint: bool,
+}
+
+impl Default for HostToolConfig {
+    fn default() -> Self {
+        Self {
+            max_arg_bytes: 256 * 1024,
+            max_result_bytes: 1024 * 1024,
+            base_fuel_cost: 500,
+            fuel_per_byte: 1,
+            deterministic: false,
+            allow_in_checkpoint: true,
+        }
+    }
+}
+
+impl HostToolConfig {
+    pub const fn new() -> Self {
+        Self {
+            max_arg_bytes: 256 * 1024,
+            max_result_bytes: 1024 * 1024,
+            base_fuel_cost: 500,
+            fuel_per_byte: 1,
+            deterministic: false,
+            allow_in_checkpoint: true,
+        }
+    }
+
+    pub const fn with_max_arg_bytes(mut self, bytes: usize) -> Self {
+        self.max_arg_bytes = bytes;
+        self
+    }
+
+    pub const fn with_max_result_bytes(mut self, bytes: usize) -> Self {
+        self.max_result_bytes = bytes;
+        self
+    }
+
+    pub const fn with_fuel(mut self, base_fuel_cost: u64, fuel_per_byte: u64) -> Self {
+        self.base_fuel_cost = base_fuel_cost;
+        self.fuel_per_byte = fuel_per_byte;
+        self
+    }
+
+    pub const fn with_deterministic(mut self, deterministic: bool) -> Self {
+        self.deterministic = deterministic;
+        self
+    }
+
+    pub const fn with_allow_in_checkpoint(mut self, allow: bool) -> Self {
+        self.allow_in_checkpoint = allow;
+        self
+    }
+
+    #[inline]
+    fn to_ext_method(self, is_async: bool) -> ExtMethod {
+        ExtMethod {
+            name: "",
+            is_async,
+            max_arg_bytes: self.max_arg_bytes,
+            max_result_bytes: self.max_result_bytes,
+            base_fuel_cost: self.base_fuel_cost,
+            fuel_per_byte: self.fuel_per_byte,
+            deterministic: self.deterministic,
+            allow_in_checkpoint: self.allow_in_checkpoint,
+        }
+    }
+}
+
+/// Synchronous JSON-in/JSON-out host callback handler.
+pub type SyncHostToolFn = Arc<
+    dyn Fn(&ExtCallCtx, serde_json::Value) -> Result<serde_json::Value, ExtError>
+        + Send
+        + Sync
+        + 'static,
+>;
+
+/// Asynchronous JSON-in/JSON-out host callback handler.
+pub type AsyncHostToolFn = Arc<
+    dyn Fn(
+            &ExtCallCtx,
+            serde_json::Value,
+        )
+            -> Pin<Box<dyn Future<Output = Result<serde_json::Value, ExtError>> + Send + 'static>>
+        + Send
+        + Sync
+        + 'static,
+>;
+
+#[derive(Clone)]
+enum HostToolEntry {
+    Sync {
+        config: HostToolConfig,
+        handler: SyncHostToolFn,
+    },
+    Async {
+        config: HostToolConfig,
+        handler: AsyncHostToolFn,
+    },
+}
+
+/// High-level ergonomic registry of JSON-in/JSON-out host tool callbacks for AI Code Mode (`#307`).
+///
+/// Built directly on top of [`SliceExtension`] under the `"tools"` namespace:
+/// - Guest code can call registered functions directly as top-level globals (e.g.
+///   `lookupOrder({ id: 42 })` or `await fetchCustomer({ id: 7 })`) or via
+///   `Slice.ext.tools.<name>(arg)`.
+/// - Every invocation passes through Slice's deny-by-default OCap gate (`with_extension("tools")`
+///   or `with_extension("tools.<name>")`), deterministic fuel + memory accounting, wall-clock
+///   cancellation, and Ring 4 Egress DLP scanning.
+#[derive(Clone, Default)]
+pub struct HostToolSet {
+    tools: FxHashMap<String, HostToolEntry>,
+}
+
+impl std::fmt::Debug for HostToolSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<&str> = self.tools.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        f.debug_struct("HostToolSet")
+            .field("tools", &names)
+            .finish()
+    }
+}
+
+impl HostToolSet {
+    /// Creates an empty host tool set.
+    #[inline]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a synchronous JSON host tool with default [`HostToolConfig`] bounds.
+    pub fn tool<F>(mut self, name: impl Into<String>, handler: F) -> Self
+    where
+        F: Fn(&ExtCallCtx, serde_json::Value) -> Result<serde_json::Value, ExtError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_tool(name, HostToolConfig::default(), handler);
+        self
+    }
+
+    /// Registers a synchronous JSON host tool with explicit [`HostToolConfig`] bounds.
+    pub fn tool_with_config<F>(
+        mut self,
+        name: impl Into<String>,
+        config: HostToolConfig,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(&ExtCallCtx, serde_json::Value) -> Result<serde_json::Value, ExtError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_tool(name, config, handler);
+        self
+    }
+
+    /// Registers an asynchronous JSON host tool (returns a JS `Promise` in the guest).
+    pub fn async_tool<F, Fut>(mut self, name: impl Into<String>, handler: F) -> Self
+    where
+        F: Fn(&ExtCallCtx, serde_json::Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<serde_json::Value, ExtError>> + Send + 'static,
+    {
+        self.register_async_tool(name, HostToolConfig::default(), handler);
+        self
+    }
+
+    /// Registers an asynchronous JSON host tool with explicit [`HostToolConfig`] bounds.
+    pub fn async_tool_with_config<F, Fut>(
+        mut self,
+        name: impl Into<String>,
+        config: HostToolConfig,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(&ExtCallCtx, serde_json::Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<serde_json::Value, ExtError>> + Send + 'static,
+    {
+        self.register_async_tool(name, config, handler);
+        self
+    }
+
+    /// Inserts or replaces a synchronous JSON host tool in place.
+    pub fn register_tool<F>(&mut self, name: impl Into<String>, config: HostToolConfig, handler: F)
+    where
+        F: Fn(&ExtCallCtx, serde_json::Value) -> Result<serde_json::Value, ExtError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let key = name.into();
+        if !is_valid_code_mode_identifier(&key) {
+            return;
+        }
+        self.tools.insert(
+            key,
+            HostToolEntry::Sync {
+                config,
+                handler: Arc::new(handler),
+            },
+        );
+    }
+
+    /// Inserts or replaces an asynchronous JSON host tool in place.
+    pub fn register_async_tool<F, Fut>(
+        &mut self,
+        name: impl Into<String>,
+        config: HostToolConfig,
+        handler: F,
+    ) where
+        F: Fn(&ExtCallCtx, serde_json::Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<serde_json::Value, ExtError>> + Send + 'static,
+    {
+        let key = name.into();
+        if !is_valid_code_mode_identifier(&key) {
+            return;
+        }
+        let wrapped: AsyncHostToolFn = Arc::new(move |ctx, arg| Box::pin(handler(ctx, arg)));
+        self.tools.insert(
+            key,
+            HostToolEntry::Async {
+                config,
+                handler: wrapped,
+            },
+        );
+    }
+
+    /// Returns a sorted list of registered tool names.
+    pub fn tool_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.tools.keys().cloned().collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// Returns `true` if a tool with `name` is registered.
+    #[inline]
+    pub fn contains(&self, name: &str) -> bool {
+        self.tools.contains_key(name)
+    }
+
+    /// Returns the number of registered tools.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.tools.len()
+    }
+
+    /// Returns `true` if no tools are registered.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+
+    /// Consumes this tool set into an [`ExtensionRegistry`] registered under `"tools"`.
+    pub fn into_registry(self) -> ExtensionRegistry {
+        ExtensionRegistry::new().with(Arc::new(self))
+    }
+}
+
+fn ext_value_into_json(arg: ExtValue) -> Result<serde_json::Value, ExtError> {
+    match arg {
+        ExtValue::Json(v) => Ok(v),
+        ExtValue::Bytes(bytes) => Ok(serde_json::Value::Array(
+            bytes.into_iter().map(serde_json::Value::from).collect(),
+        )),
+    }
+}
+
+impl SliceExtension for HostToolSet {
+    fn name(&self) -> &'static str {
+        HOST_TOOLS_EXTENSION_NAME
+    }
+
+    fn methods(&self) -> &'static [ExtMethod] {
+        &[]
+    }
+
+    fn lookup_method(&self, name: &str) -> Option<ExtMethod> {
+        self.tools.get(name).map(|entry| match entry {
+            HostToolEntry::Sync { config, .. } => config.to_ext_method(false),
+            HostToolEntry::Async { config, .. } => config.to_ext_method(true),
+        })
+    }
+
+    fn list_method_names(&self) -> Vec<String> {
+        self.tool_names()
+    }
+
+    fn call(&self, ctx: &ExtCallCtx, method: &str, arg: ExtValue) -> ExtResult {
+        let Some(entry) = self.tools.get(method) else {
+            return Err(ExtError::Denied(format!(
+                "{HOST_TOOLS_EXTENSION_NAME}.{method}"
+            )));
+        };
+        let json_arg = ext_value_into_json(arg)?;
+        match entry {
+            HostToolEntry::Sync { handler, .. } => {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handler(ctx, json_arg)
+                }));
+                match outcome {
+                    Ok(Ok(val)) => Ok(ExtValue::Json(val)),
+                    Ok(Err(err)) => Err(err),
+                    Err(_) => Err(ExtError::Message("host tool execution failed".to_string())),
+                }
+            }
+            HostToolEntry::Async { .. } => Err(ExtError::Message(format!(
+                "tool '{method}' is asynchronous and must be awaited"
+            ))),
+        }
+    }
+
+    fn call_async(&self, ctx: &ExtCallCtx, method: &str, arg: ExtValue) -> ExtFuture {
+        let Some(entry) = self.tools.get(method) else {
+            let target = format!("{HOST_TOOLS_EXTENSION_NAME}.{method}");
+            return Box::pin(async move { Err(ExtError::Denied(target)) });
+        };
+        let json_arg = match ext_value_into_json(arg) {
+            Ok(v) => v,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
+        match entry {
+            HostToolEntry::Async { handler, .. } => {
+                let fut = handler(ctx, json_arg);
+                Box::pin(async move { fut.await.map(ExtValue::Json) })
+            }
+            HostToolEntry::Sync { handler, .. } => {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handler(ctx, json_arg)
+                }));
+                let res = match outcome {
+                    Ok(Ok(val)) => Ok(ExtValue::Json(val)),
+                    Ok(Err(err)) => Err(err),
+                    Err(_) => Err(ExtError::Message("host tool execution failed".to_string())),
+                };
+                Box::pin(async move { res })
             }
         }
     }
