@@ -132,7 +132,7 @@ export function renderFullReportMarkdown(report, archiveFileName) {
     })
     .join("\n");
 
-  return `# Slice (Nexus-JS) - Full ${totalCount}-Workload & MicroVM Benchmark Report
+  return `# SliceVM - Full ${totalCount}-Workload & MicroVM Benchmark Report
 
 * **Slice Version:** \`v${meta.version}\` (Commit \`${meta.commit}\`)
 * **Generated Timestamp (UTC):** \`${meta.timestampUtc}\`

@@ -1,6 +1,6 @@
 # Chapter 01: Installation, Upgrading, Quickstart, `slice.toml` & Complete CLI Reference
 
-This chapter is your complete day-one guide to installing, upgrading, configuring, and operating **Slice (Nexus-JS)** (`v0.16.2`). By the end of this chapter, you will know how to install and update Slice on any operating system, scaffold a new TypeScript, Slice Cloud, or SvelteKit 3 + Svelte 5 project, configure your `slice.toml` manifest and `.env` vault, run live development with `< 3 ms` `--watch` reloads, syntax-check scripts with `slice check`, use the interactive `slice repl` shell, and master all 15 CLI commands.
+This chapter is your complete day-one guide to installing, upgrading, configuring, and operating **SliceVM** (`v0.16.2`). By the end of this chapter, you will know how to install and update Slice on any operating system, scaffold a new TypeScript, Slice Cloud, or SvelteKit 3 + Svelte 5 project, configure your `slice.toml` manifest and `.env` vault, run live development with `< 3 ms` `--watch` reloads, syntax-check scripts with `slice check`, use the interactive `slice repl` shell, and master all 15 CLI commands.
 
 ---
 
@@ -98,7 +98,7 @@ slice doctor
 Example `slice doctor` output:
 ```text
 =========================================================================
-  SLICE (NEXUS-JS) PRODUCTION ENVIRONMENT & KERNEL DOCTOR
+  SLICEVM PRODUCTION ENVIRONMENT & KERNEL DOCTOR
 =========================================================================
   [OK] Host OS / Architecture     : windows / x86_64
   [OK] Direct Completion Ring     : Windows NT I/O Completion Port (IOCP Direct Kernel Ring)
@@ -613,7 +613,7 @@ Launches an interactive **SES-Locked TypeScript/JavaScript Compartment Shell** w
 **Example REPL Session:**
 ```text
 $ slice repl
-Slice (Nexus-JS) v0.16.2 Interactive SES-Locked Compartment Shell
+SliceVM v0.16.2 Interactive SES-Locked Compartment Shell
 slice(ses)> const price: number = 250 * 4;
 => 1000
 slice(ses)> fib(20)

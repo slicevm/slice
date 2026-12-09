@@ -179,7 +179,7 @@ pub(crate) fn cmd_init(args: &[String]) -> Result<()> {
     write_if_missing(&test_path, DEFAULT_SAMPLE_TEST_TS)?;
 
     println!(
-        "Initialized Slice (Nexus-JS) project '{}' in {}",
+        "Initialized SliceVM project '{}' in {}",
         project_name,
         target_dir.display()
     );

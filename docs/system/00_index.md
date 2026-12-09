@@ -33,7 +33,7 @@ For user-facing documentation and guides, see **[`docs/README.md`](../README.md)
 
 ```
 +---------------------------------------------------------------------------------------------------+
-|                                   Slice (Nexus-JS) v0.16.2 Host                                    |
+|                                      SliceVM v0.16.2 Host                                         |
 |                                                                                                   |
 |  +---------------------------------------------------------------------------------------------+  |
 |  |                    slice-sandbox: Zero-Trust OCap, SES & Hardware Boundary                  |  |

@@ -8,7 +8,7 @@ This document details Slice's multi-worker HTTP/1.1 & HTTP/2 server (`slice serv
 
 ```
 +---------------------------------------------------------------------------------------------------+
-|                           Slice (Nexus-JS) 3-Level Concurrency Architecture                       |
+|                               SliceVM 3-Level Concurrency Architecture                            |
 |                                                                                                   |
 |  Level 1: Multi-Worker Shared-Nothing HTTP Server (`slice serve --workers=N`)                     |
 |  +-----------------------------+  +-----------------------------+  +---------------------------+  |
