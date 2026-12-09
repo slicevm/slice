@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 /// Fast zero-allocation check for paths that are already in canonical lexical VFS form (`SBX-PERF-02`).
 #[inline]
-pub(super) fn is_already_canonical_vfs_path(s: &str) -> bool {
+pub(crate) fn is_already_canonical_vfs_path(s: &str) -> bool {
     let b = s.as_bytes();
     if b.is_empty() {
         return false;

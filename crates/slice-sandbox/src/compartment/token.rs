@@ -5,7 +5,10 @@ use crate::net::{
     canonicalize_net_grant_entry, is_cloud_metadata_clean_host, is_private_or_loopback_clean_host,
     parse_net_grant_parts,
 };
-use crate::vfs::{is_rejected_vfs_candidate, normalize_vfs_path_lexical, vfs_prefix_matches};
+use crate::vfs::{
+    is_already_canonical_vfs_path, is_rejected_vfs_candidate, normalize_vfs_path_lexical,
+    vfs_prefix_matches,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
@@ -107,6 +110,42 @@ pub fn extension_grant_matches(target: &str, grant: &str) -> bool {
     !g.contains('.') && t.len() > g.len() + 1 && t.starts_with(g) && t.as_bytes()[g.len()] == b'.'
 }
 
+#[inline]
+fn is_fast_canonical_hostname_grant(s: &str) -> bool {
+    if s == "*" {
+        return true;
+    }
+    let (host, port_opt) = match s.as_bytes().iter().position(|&b| b == b':') {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
+    };
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || !host.bytes().any(|b| b.is_ascii_lowercase())
+    {
+        return false;
+    }
+    let mut prev_dot = false;
+    for &b in host.as_bytes() {
+        let ok = b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.';
+        if !ok || (b == b'.' && prev_dot) {
+            return false;
+        }
+        prev_dot = b == b'.';
+    }
+    if let Some(p) = port_opt {
+        if p.is_empty() || p.starts_with('0') || p.len() > 5 {
+            return false;
+        }
+        match p.parse::<u16>() {
+            Ok(v) if v > 0 => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 impl CapabilityToken {
     /// Pure compute compartment with zero I/O or environment authority.
     #[inline]
@@ -206,27 +245,51 @@ impl CapabilityToken {
         }
     }
 
+    #[inline]
     pub fn with_read_prefix(mut self, prefix: impl Into<String>) -> Self {
         let raw = prefix.into();
-        self.push_read_prefix(&raw);
+        if raw.trim().len() == raw.len()
+            && (raw == "*" || raw == "/" || is_already_canonical_vfs_path(&raw))
+        {
+            if !self.allowed_read_prefixes.contains(&raw) {
+                self.allowed_read_prefixes.push(raw);
+            }
+        } else {
+            self.push_read_prefix(&raw);
+        }
         self
     }
 
+    #[inline]
     pub fn with_write_prefix(mut self, prefix: impl Into<String>) -> Self {
         let raw = prefix.into();
-        self.push_write_prefix(&raw);
+        if raw.trim().len() == raw.len()
+            && (raw == "*" || raw == "/" || is_already_canonical_vfs_path(&raw))
+        {
+            if !self.allowed_write_prefixes.contains(&raw) {
+                self.allowed_write_prefixes.push(raw);
+            }
+        } else {
+            self.push_write_prefix(&raw);
+        }
         self
     }
 
+    #[inline]
     pub fn with_virtual_mount(mut self, prefix: impl Into<String>) -> Self {
         let raw = prefix.into();
         self.push_virtual_mount(&raw);
         self
     }
 
+    #[inline]
     pub fn with_net_host(mut self, host: impl Into<String>) -> Self {
         let raw = host.into();
-        self.insert_net_host(&raw);
+        if is_fast_canonical_hostname_grant(&raw) {
+            self.allowed_net_hosts.insert(raw);
+        } else {
+            self.insert_net_host(&raw);
+        }
         self
     }
 

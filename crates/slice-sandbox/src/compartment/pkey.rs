@@ -130,27 +130,39 @@ impl HardwareProtectionDomain {
         let domain_slot = ((tenant_slot % 15) + 1) as i32;
 
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        if x86_ospke_enabled() {
-            // Linux `SYS_pkey_alloc` mutates the calling thread's `PKRU` register in kernel space
-            // to apply `init_val`. Save and immediately restore the caller's `PKRU` around the
-            // syscall (and pass `PKEY_DISABLE_ACCESS | PKEY_DISABLE_WRITE = 0x3`) so allocating or
-            // cloning a compartment never alters an outer tenant's active `PKRU` mask before
-            // `enter_domain()` is explicitly entered.
-            let caller_pkru = read_hw_pkru();
-            // SAFETY: `libc::SYS_pkey_alloc` takes `(flags = 0, access_rights = 3)` and has no
-            // memory-aliasing side effects; returns `-1` if blocked by seccomp or exhausted.
-            let pkey = unsafe { libc::syscall(libc::SYS_pkey_alloc, 0usize, 3usize) as i32 };
-            write_hw_pkru(caller_pkru);
-            if pkey > 0 && pkey < 16 {
-                // Keep PKEY 0 (bits 0..1, default kernel stack/heap key) and the active tenant's
-                // PKEY (bits 2*pkey..2*pkey+1) set to 0b00 (read/write allowed), while setting
-                // all other tenant keys (1..15) to 0b11 (PKEY_DISABLE_ACCESS | PKEY_DISABLE_WRITE).
-                let mask = !(0b11u32 | (0b11u32 << (pkey * 2)));
-                return Self {
-                    pkey,
-                    pkru_mask: mask,
-                    hardware_enforced: true,
-                };
+        {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static PKEY_SYSCALL_BLOCKED: AtomicBool = AtomicBool::new(false);
+            if !PKEY_SYSCALL_BLOCKED.load(Ordering::Relaxed) && x86_ospke_enabled() {
+                // Linux `SYS_pkey_alloc` mutates the calling thread's `PKRU` register in kernel space
+                // to apply `init_val`. Save and immediately restore the caller's `PKRU` around the
+                // syscall (and pass `PKEY_DISABLE_ACCESS | PKEY_DISABLE_WRITE = 0x3`) so allocating or
+                // cloning a compartment never alters an outer tenant's active `PKRU` mask before
+                // `enter_domain()` is explicitly entered.
+                let caller_pkru = read_hw_pkru();
+                // SAFETY: `libc::SYS_pkey_alloc` takes `(flags = 0, access_rights = 3)` and has no
+                // memory-aliasing side effects; returns `-1` if blocked by seccomp or exhausted.
+                let pkey = unsafe { libc::syscall(libc::SYS_pkey_alloc, 0usize, 3usize) as i32 };
+                write_hw_pkru(caller_pkru);
+                if pkey > 0 && pkey < 16 {
+                    // Keep PKEY 0 (bits 0..1, default kernel stack/heap key) and the active tenant's
+                    // PKEY (bits 2*pkey..2*pkey+1) set to 0b00 (read/write allowed), while setting
+                    // all other tenant keys (1..15) to 0b11 (PKEY_DISABLE_ACCESS | PKEY_DISABLE_WRITE).
+                    let mask = !(0b11u32 | (0b11u32 << (pkey * 2)));
+                    return Self {
+                        pkey,
+                        pkru_mask: mask,
+                        hardware_enforced: true,
+                    };
+                }
+                // Permanently bypass repeated failing syscalls when seccomp or the kernel rejects
+                // `SYS_pkey_alloc` (ENOSYS/EPERM/EINVAL), while still retrying on transient ENOSPC.
+                if matches!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(libc::ENOSYS | libc::EPERM | libc::EINVAL)
+                ) {
+                    PKEY_SYSCALL_BLOCKED.store(true, Ordering::Relaxed);
+                }
             }
         }
 

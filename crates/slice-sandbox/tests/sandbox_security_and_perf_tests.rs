@@ -257,3 +257,53 @@ fn test_empty_capability_fast_reject_and_cached_tmp_prefix_equivalence() {
             .is_err()
     );
 }
+
+#[test]
+fn test_issue_311_capability_token_fast_path_parity() {
+    // Fast-path canonical grants and fallback non-canonical/invalid grants must produce
+    // identical CapabilityToken state to push_read_prefix / insert_net_host.
+    let cases = [
+        "api.internal:443",
+        "api.internal",
+        "*",
+        "API.EXAMPLE.COM:443",
+        "api.example.com.",
+        "api.example.com:0",
+        "api.example.com:0443",
+        "api..example.com:443",
+        "127.0.0.1:8080",
+        "https://api.example.com:443/path",
+        "bad%2fhost:443",
+        "",
+    ];
+    for c in cases {
+        let a = CapabilityToken::pure_compute().with_net_host(c);
+        let mut b = CapabilityToken::pure_compute();
+        b.insert_net_host(c);
+        assert_eq!(
+            a.allowed_net_hosts, b.allowed_net_hosts,
+            "net grant parity mismatch for {:?}",
+            c
+        );
+    }
+
+    let path_cases = [
+        "/app/public",
+        "/app/public/",
+        "/app//public",
+        "/app/./public",
+        "*",
+        "/",
+        "  /app/public  ",
+    ];
+    for p in path_cases {
+        let a = CapabilityToken::pure_compute().with_read_prefix(p);
+        let mut b = CapabilityToken::pure_compute();
+        b.push_read_prefix(p);
+        assert_eq!(
+            a.allowed_read_prefixes, b.allowed_read_prefixes,
+            "read prefix parity mismatch for {:?}",
+            p
+        );
+    }
+}
