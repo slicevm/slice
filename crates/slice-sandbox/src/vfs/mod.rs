@@ -7,6 +7,7 @@ mod prefix;
 pub use crate::compartment::{exec_binary_matches, has_exec_shell_metachar};
 pub(crate) use guard::has_dotdot_segment;
 pub use guard::is_rejected_vfs_candidate;
+pub(crate) use normalize::is_already_canonical_vfs_path;
 pub use normalize::{
     anchor_vfs_path_to_cwd, cached_normalized_cwd, is_abs_normalized_vfs_path,
     normalize_vfs_path_cow, normalize_vfs_path_lexical,
