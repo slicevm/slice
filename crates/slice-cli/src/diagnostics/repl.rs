@@ -20,7 +20,7 @@ fn spawn_repl_isolate(exec_cfg: &ResolvedExecutionConfig) -> SliceIsolate {
 
 pub(crate) fn cmd_repl() -> Result<()> {
     println!(
-        "Slice (Nexus-JS) v{} Interactive SES-Locked Compartment Shell",
+        "SliceVM v{} Interactive SES-Locked Compartment Shell",
         env!("CARGO_PKG_VERSION")
     );
     println!("Commands: :help, :metrics, :caps, :vars, :reset, :quit");
@@ -43,7 +43,7 @@ pub(crate) fn cmd_repl() -> Result<()> {
         match trimmed {
             ":quit" | ":exit" | ":q" | ".exit" | ".quit" => break,
             ":help" | ":h" | ".help" | "help" => {
-                println!("Slice (Nexus-JS) Interactive SES Shell Help:");
+                println!("SliceVM Interactive SES Shell Help:");
                 println!("  :help / .help  - Show this help message");
                 println!(
                     "  :metrics       - Show current Execution Tier, CPU Fuel, Memory, and Hardware PKEY"

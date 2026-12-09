@@ -35,6 +35,7 @@ Documentation is organized into four tracks depending on what you are building:
 * **[Guides Overview](./guides/README.md)**
 * **[Guide 01: Hono (`v4`), UnJS/Nitro & SvelteKit (`v3`) Microservices](./guides/01_hono_and_unjs_edge_microservices.md)**
 * **[Guide 02: TypeScript IDE Setup (`slice.d.ts`), Linting & WebAssembly](./guides/02_typescript_ide_linting_and_wasm.md)**
+* **[Guide 03: AI Agent Integrations & "Code Mode" (`@slicevm/*` & `slice mcp`)](./guides/03_ai_agent_integrations_and_code_mode.md)**
 
 ---
 

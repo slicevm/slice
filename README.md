@@ -2,9 +2,9 @@
 
 # SLICE
 
-**The Microsecond, Zero-Trust JavaScript & TypeScript Runtime Built in Rust**
+**A Microsecond TypeScript & JavaScript Sandbox, Written in Rust, for AI-Generated Code and Multi-Tenant Workloads**
 
-Run untrusted AI agent code, multi-tenant SaaS plugins, and full-stack edge services in `~1.6 us` cold starts and `13 - 23 MB` RSS -- with capability sandboxing, egress DLP, and `< 5 us` state rollbacks built into the runtime.
+Run untrusted LLM code, customer plugins, and edge services in `~1 us` cold starts and `13 - 23 MB` RSS -- with memory & CPU limits, network allowlists, secret-leak blocking, and `< 5 us` state rollbacks built in.
 
 [![CI](https://github.com/slicevm/slice/actions/workflows/ci.yml/badge.svg)](https://github.com/slicevm/slice/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-v0.16.2-blue)](https://github.com/slicevm/slice/releases)
@@ -14,52 +14,41 @@ Run untrusted AI agent code, multi-tenant SaaS plugins, and full-stack edge serv
 [![Docs](https://img.shields.io/badge/docs-index-informational)](./docs/README.md)
 [![Sponsor](https://img.shields.io/badge/sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/slicevm)
 
-[Quickstart](#30-second-quickstart) | [Slice Cloud](https://slicevm.com) | [Use Cases](#built-for-three-workloads) | [Benchmarks](#benchmarks-at-a-glance) | [Security Model](#5-ring-zero-trust-security) | [Documentation](#documentation)
+[Quickstart](#5-line-quickstart) | [Sandbox Comparison](#slice-vs-containers-microvms--wasm-sandboxes) | [AI SDK & Integrations](#ai-agent-sdk--framework-integrations) | [Containment Demo](#untrusted-code---contained) | [Benchmarks](#benchmarks-at-a-glance) | [Slice Cloud](https://slicevm.com) | [Docs](#documentation)
 
 </div>
 
 ---
 
-## Why Teams Choose Slice
+## 5-Line Quickstart
 
-Modern JS runtimes were built to run trusted code in long-lived processes. When you need to execute **LLM-generated code**, **customer-authored plugins**, or **thousands of isolated tenants** on a single node, process-based runtimes pay a massive tax in cold starts, memory, and container orchestration.
+### Give an AI Agent a Safe TypeScript Sandbox (Node.js / TypeScript)
 
-**Slice removes that tax.** Built from scratch in 100% safe-boundary Rust, Slice combines sub-microsecond isolate boot, deterministic resource cages, and instant copy-on-write state rollbacks into a single ~7 MB binary.
+```bash
+npm install @slicevm/ai-sdk ai
+npm install --save-dev @slicevm/cli   # runs locally with zero setup; set SLICE_API_KEY for Slice Cloud
+```
 
-| Capability | Slice (`v0.16.2`, Linux `x86_64` Docker) | Bun / Deno / Node.js | Containers / MicroVMs |
-| :--- | :--- | :--- | :--- |
-| **Cold Start Latency** | **`1.60 us` P50** (`1.99 us` P99) | `15 - 80 ms` process boot | `100 - 500+ ms` VM boot |
-| **1,000-Tenant Density** | **`1.95 ms` total (`8.62 MB` RSS)** | `5,000 - 30,000+ ms` | Gigabytes of RAM |
-| **Zero-Trust Sandbox** | Built-in SES + OCap + Fuel/Heap Cage | Process / flag-level | External hypervisor |
-| **State Rollbacks** | **`< 5 us` CoW VFS + KV snapshots** | Not built-in | Slow disk/VM snapshots |
-| **Secret Leak Defense** | **Streaming Egress DLP** (raw/hex/B64) | External proxy required | External proxy required |
-| **Deployment Unit** | Zero-`stat()` `.cas` or single binary | `node_modules` / bundle | OCI image + runtime |
+```typescript
+import { generateText, isStepCount } from "ai";
+import { executeCode } from "@slicevm/ai-sdk";
 
----
+const { text } = await generateText({
+  model: "anthropic/claude-sonnet-5.5",
+  tools: { executeCode: executeCode() },
+  stopWhen: isStepCount(5),
+  prompt: "Compute the 50th Fibonacci number in TypeScript.",
+});
+```
 
-## Built for Three Workloads
-
-### 1. AI Agent "Code Mode" & Safe Tool Sandboxes
-Give LLMs a real TypeScript runtime without risking your host or secrets. Fork memory-resident VFS and KV state in `< 5 us` via `Slice.checkpoint()`, evaluate untrusted code with deterministic CPU fuel and byte-level heap caps via `Slice.evalSandbox()`, roll back cleanly on failure, or connect directly to any MCP client with `slice mcp`.
-
-### 2. Multi-Tenant SaaS Plugin Engines & Customer Workflows
-Run customer-authored TypeScript hooks, webhooks, and automations in-process with zero ambient authority. Every tenant gets an attenuated `CapabilityToken` (`allow_read`, `allow_write`, `allow_net`, `allow_env`, `allow_exec`), DNS-rebinding & cloud-metadata SSRF blocking, and zero cross-tenant state leakage across pooled `--warm` executions.
-
-### 3. High-Throughput Edge Services & Single-Binary Deploys
-Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`180,450 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
-
----
-
-## 30-Second Quickstart
-
-### Install
+### Or Install the Standalone CLI Binary (No Rust Required)
 
 ```bash
 # Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/slicevm/slice/main/scripts/install.sh | sh
 
-# Or build from source with Cargo
-cargo build --release
+# Run TypeScript immediately with zero config
+slice -p "const xs: number[] = [10, 20, 30]; xs.reduce((a, b) => a + b, 0)"
 ```
 
 ```powershell
@@ -67,14 +56,86 @@ cargo build --release
 irm https://raw.githubusercontent.com/slicevm/slice/main/scripts/install.ps1 | iex
 ```
 
-### Run, Pack & Ship
+---
+
+## Slice vs. Containers, MicroVMs & WASM Sandboxes
+
+When running LLM-generated code, customer plugins, or thousands of isolated tenants on one node, containers and microVMs pay a massive tax in cold starts, RAM, and orchestration. Slice sandboxes execution directly inside a pure-Rust runtime with zero external daemon:
+
+| Capability | Slice (`v0.16.2`, Linux `x86_64`) | WASM Sandboxes (`Wasmtime` / `Pyodide`) | Local Docker Containers | Cloud MicroVM Sandboxes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Cold Start Latency** | **`1.60 us` P50** (`1.99 us` P99) | `15 - 200+ ms` | `200 - 900 ms` | `150 - 1,900 ms` |
+| **1,000-Tenant Density** | **`1.95 ms` total (`8.62 MB` RSS)** | Seconds / hundreds of MB | Minutes / GBs of RAM | Seconds / GBs of RAM |
+| **Language & Ecosystem** | **Full ES2024+ TypeScript, npm, WinterTC, `node:*`, Wasm** | Limited subset / heavy runtime | Full OS image | Full OS image |
+| **Default Permissions** | **Deny-all** (explicit FS, net, env, exec allowlists) | Capability-based | Container flags | VM boundary |
+| **State Rollbacks** | **`< 5 us` in-memory VFS + KV snapshots** | Manual / external | Slow image commits | Slow disk/VM snapshots |
+| **Secret Leak Defense** | **Built-in streaming Secret Leak Guard** (raw/hex/B64) | External proxy required | External proxy required | External proxy required |
+| **Deployment Unit** | Single `~7 MB` binary or `.cas` bundle | `.wasm` + host runtime | OCI image + daemon | Remote API + VM fleet |
+
+> **Security boundary note:** Slice enforces isolation in safe Rust (explicit allowlists, frozen JS prototypes, deterministic CPU/memory limits, SSRF firewall, and streaming secret-leak blocking). For hostile native-threat models, pair Slice with OS process/container/VM boundaries -- see [`SECURITY.md`](./SECURITY.md) and [Chapter 04](./docs/general/04_security_ocap_ses_and_hardware_mpk.md).
+
+---
+
+## Untrusted Code -> Contained
+
+Every isolate starts with **zero ambient permissions** -- no filesystem, no network, no environment variables, and no subprocess access unless explicitly granted:
+
+| Untrusted Code | What Happens in Slice |
+| :--- | :--- |
+| `while (true) {}` | **CPU Limit**: Preempted deterministically by the instruction fuel budget (`CpuFuelExhausted`) in microseconds. |
+| `"x".repeat(1e9)` | **Memory Limit**: Cleanly rejected at the per-isolate heap cap (`MemoryCeilingExceeded`) without crashing the host. |
+| `fetch("http://169.254.169.254/latest/meta-data/")` | **SSRF Firewall**: Cloud metadata endpoints and private/loopback DNS rebinding targets are blocked before connecting. |
+| `console.log(btoa(process.env.API_KEY))` | **Secret Leak Guard + `< 5 us` Rollback**: Streaming DLP traps raw, hex, URL-encoded, and Base64 leaks; `Slice.restore()` rolls back VFS + KV in `< 5 us`. |
+
+Verify all 6 security vectors and 1,000-tenant isolation density locally in under 2 seconds:
 
 ```bash
-# Scaffold a TypeScript edge service (or --template=sveltekit for SvelteKit 3 + Svelte 5 SSR)
+slice verify-security       # Verifies 6/6 containment vectors (FS, net, prototype lockdown, fuel, bridge, DLP)
+slice microvm-bench         # Boots and runs 1,000 isolated tenants in ~1-2 ms (< 9 MB RSS)
+```
+
+---
+
+## AI Agent SDK & Framework Integrations
+
+Official JavaScript/TypeScript packages live in **[`github.com/slicevm/sdk`](https://github.com/slicevm/sdk)** and work identically **locally** (via `@slicevm/cli`) and in **production** on [Slice Cloud](https://slicevm.com) (just set `SLICE_API_KEY`):
+
+| Package / Command | Ecosystem | Docs |
+| :--- | :--- | :--- |
+| **`@slicevm/ai-sdk`** | Vercel AI SDK (`executeCode()` tool) | [AI SDK Integration](https://slicevm.com/docs/integrations/ai-sdk/) |
+| **`@slicevm/langchain`** | LangChain.js & LangGraph (`SliceSandbox` + artifacts/images) | [LangChain Integration](https://slicevm.com/docs/integrations/langchain/) |
+| **`@slicevm/mastra`** | Mastra agents | [Mastra Integration](https://slicevm.com/docs/integrations/mastra/) |
+| **`@slicevm/sdk` & `@slicevm/cli`** | Direct JS/TS sandbox SDK & npm CLI binary wrapper | [`github.com/slicevm/sdk`](https://github.com/slicevm/sdk) |
+| **`slice mcp` / `@slicevm/mcp`** | Built-in stdio MCP server for Claude Code & Cursor | [Guide 03: AI Agent Integrations](./docs/guides/03_ai_agent_integrations_and_code_mode.md) |
+
+---
+
+## Built for Three Workloads
+
+### 1. AI Agent "Code Mode" & Safe Tool Sandboxes
+Give LLMs a real TypeScript runtime without risking your host or secrets. Fork in-memory VFS and KV state in `< 5 us` via `Slice.checkpoint()`, evaluate untrusted code with strict CPU and memory caps via `Slice.evalSandbox()`, roll back cleanly on failure, or connect directly to Claude Code / Cursor with `slice mcp`.
+
+### 2. Multi-Tenant SaaS Plugin Engines & Customer Workflows
+Run customer-authored TypeScript hooks, webhooks, and automations in-process with deny-by-default permissions (`allow_read`, `allow_write`, `allow_net`, `allow_env`, `allow_exec`), SSRF blocking, and zero cross-tenant state leakage across pooled `--warm` executions.
+
+### 3. High-Throughput Edge Services & Single-Binary Deploys
+Serve `Hono`, `UnJS`, `Express`, or `SvelteKit 3` at **`180,450 req/s`** on shared-nothing worker threads (`slice serve`), hot-swap multi-tenant bundles via `--tenant-dir`, or ship a zero-dependency native executable via `slice compile`.
+
+---
+
+## CLI Workflows
+
+### Run, Pack & Compile
+
+```bash
+# Build from source with Cargo (optional if using prebuilt installers above)
+cargo build --release
+
+# Scaffold a TypeScript edge service (or --template=cloud / --template=sveltekit)
 slice init my-app && cd my-app
 slice run --metrics
 
-# Run any .ts file, npm project, or inline expression with explicit capabilities
+# Run any .ts file, npm project, or inline expression with explicit permissions
 slice run ./src/index.ts --allow-env=STAGE=prod --allow-net=api.example.com:443
 slice -p "crypto.randomUUID()"
 

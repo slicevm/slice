@@ -36,7 +36,7 @@ pub(crate) fn cmd_doctor() -> Result<()> {
     let rss_kb = measure_current_process_rss_kb();
 
     println!("=========================================================================");
-    println!("  SLICE (NEXUS-JS) PRODUCTION ENVIRONMENT & KERNEL DOCTOR");
+    println!("  SLICEVM PRODUCTION ENVIRONMENT & KERNEL DOCTOR");
     println!("=========================================================================");
     println!(
         "  [OK] Host OS / Architecture     : {} / {}",
@@ -362,7 +362,7 @@ console.log(f);
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("=========================================================================");
-        println!("  SLICE (NEXUS-JS) MICROVM-GRADE MULTI-TENANT BENCHMARK REPORT");
+        println!("  SLICEVM MICROVM-GRADE MULTI-TENANT BENCHMARK REPORT");
         println!("=========================================================================");
         println!(
             "  Host Platform / Arch          : {} / {}",

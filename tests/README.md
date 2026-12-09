@@ -1,6 +1,6 @@
 # Slice Docker-Based Folder Applications, Frameworks, Case Studies, External NPM Libraries & Disk I/O Benchmark Suite
 
-This directory (`tests/`) contains a reproducible Linux `x86_64` Docker benchmark suite comparing **Slice (Nexus-JS)** against pinned official releases of **Bun (`v1.4.5`)**, **Deno (`v2.9.8`)**, and **Node.js (`v26.14.0`)** across **33 real-world workloads**: **24 folder-based production TypeScript applications** ([`tests/apps/`](./apps)), **4 full-stack edge & Node framework suites** ([`tests/frameworks/`](./frameworks/README.md)), and **5 intensive AI Agent / SaaS / Chaos Case Studies** ([`tests/case_studies/`](./case_studies/README.md)).
+This directory (`tests/`) contains a reproducible Linux `x86_64` Docker benchmark suite comparing **SliceVM** against pinned official releases of **Bun (`v1.4.5`)**, **Deno (`v2.9.8`)**, and **Node.js (`v26.14.0`)** across **33 real-world workloads**: **24 folder-based production TypeScript applications** ([`tests/apps/`](./apps)), **4 full-stack edge & Node framework suites** ([`tests/frameworks/`](./frameworks/README.md)), and **5 intensive AI Agent / SaaS / Chaos Case Studies** ([`tests/case_studies/`](./case_studies/README.md)).
 
 ---
 
