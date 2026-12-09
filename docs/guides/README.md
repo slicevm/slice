@@ -1,6 +1,6 @@
 # SliceVM: Developer How-To Guides (`docs/guides/`)
 
-This directory contains practical step-by-step developer guides, production deployment how-tos, and ecosystem integration recipes for Slice (`v0.16.2`):
+This directory contains practical step-by-step developer guides, production deployment how-tos, and ecosystem integration recipes for Slice (`v0.17.0`):
 
 ## Available Guides
 
