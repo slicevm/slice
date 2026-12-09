@@ -86,6 +86,8 @@ rate_per_min = 60                 # Optional: 1..100_000
 
 Quoted table segments such as `[cloud.mcp."Support desk"]` are supported. Function and tool slugs must match `^[a-z][a-z0-9_-]{0,62}$`, and MCP server names must match `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`. Unknown keys, duplicate sections, and out-of-range values fail closed with exit code `7` and `file:line` diagnostics.
 
+> **Omitted settings semantics:** Any optional setting omitted from `[cloud.functions.*]` or `[cloud.mcp.*]` is omitted from the deploy payload so Slice Cloud applies your plan's default on create and **preserves the currently deployed value** on update (avoiding overwriting settings changed outside `slice.toml` or triggering plan clamping warnings). To explicitly disable a boolean setting such as `code_mode` or `log_inputs` on an already-deployed resource, set it to `false` (for example `code_mode = false`) rather than removing the line.
+
 ---
 
 ## 3. Cloud Function Contract, Schema Inference & Local Testing

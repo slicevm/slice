@@ -233,14 +233,21 @@ impl LocalMcpFunctionsRegistry {
         let cli_net = &cli_isolate.compartment.capabilities.allowed_net_hosts;
 
         let mut attenuated = tool.cfg.clone();
-        if cli_fuel > 0 {
-            attenuated.fuel = attenuated.fuel.min(cli_fuel);
-        }
-        attenuated.memory_kb = attenuated.memory_kb.min(cli_mem_kb);
-        attenuated.timeout_ms = attenuated.timeout_ms.min(cli_timeout);
-        attenuated
-            .allow_net
-            .retain(|host| cli_net.contains(host) || cli_net.contains("*"));
+        let eff_fuel = attenuated.effective_fuel();
+        attenuated.fuel = Some(if cli_fuel > 0 {
+            eff_fuel.min(cli_fuel)
+        } else {
+            eff_fuel
+        });
+        attenuated.memory_kb = Some(attenuated.effective_memory_kb().min(cli_mem_kb));
+        attenuated.timeout_ms = Some(attenuated.effective_timeout_ms().min(cli_timeout));
+        let filtered_net: Vec<String> = attenuated
+            .effective_allow_net()
+            .iter()
+            .filter(|host| cli_net.contains(*host) || cli_net.contains("*"))
+            .cloned()
+            .collect();
+        attenuated.allow_net = Some(filtered_net);
 
         let input_json = serde_json::to_string(arguments).unwrap_or_else(|_| "{}".to_string());
         match invoke_function_local(

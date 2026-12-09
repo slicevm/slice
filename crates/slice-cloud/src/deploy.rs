@@ -179,14 +179,7 @@ pub fn cmd_deploy(
     let mut deployed_reports = Vec::new();
 
     for (name, cfg, bundled, digest_str, schema) in prepared {
-        let desired_settings = json!({
-            "memoryKb": cfg.memory_kb,
-            "fuel": cfg.fuel,
-            "timeoutMs": cfg.timeout_ms,
-            "maxInFlight": cfg.max_in_flight,
-            "allowNet": cfg.allow_net,
-            "logInputs": cfg.log_inputs,
-        });
+        let desired_settings = cfg.to_settings_json();
 
         // Step 4: Check current active version on service.
         let (active_version, active_digest, active_settings) = match send_authenticated(
@@ -214,9 +207,16 @@ pub fn cmd_deploy(
             Err(e) => return Err(e),
         };
 
+        let settings_match = match (active_settings.as_ref(), desired_settings.as_object()) {
+            (Some(Value::Object(active)), Some(desired)) => desired
+                .iter()
+                .all(|(k, v)| active.get(k).is_some_and(|av| av == v)),
+            (None, Some(desired)) => desired.is_empty(),
+            _ => false,
+        };
         let unchanged = active_version.is_some()
             && active_digest.as_deref() == Some(digest_str.as_str())
-            && active_settings.as_ref() == Some(&desired_settings);
+            && settings_match;
 
         if unchanged {
             let v = active_version.unwrap();

@@ -20,34 +20,76 @@ pub struct CloudManifest {
     pub mcp_servers: BTreeMap<String, CloudMcpServerConfig>,
 }
 
+/// Default local-execution settings used when `[cloud.functions.<name>]` omits a key
+/// (never injected into remote deploy specs; remote deploys omit unset keys so the
+/// Slice Cloud service applies plan defaults on create or preserves existing values on update).
+pub const DEFAULT_LOCAL_MEMORY_KB: usize = 16_384;
+pub const DEFAULT_LOCAL_FUEL: u64 = 25_000_000;
+pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 5_000;
+
 /// `[cloud.functions.<name>]` entry.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudFunctionConfig {
     pub entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    pub memory_kb: usize,
-    pub fuel: u64,
-    pub timeout_ms: u64,
-    pub max_in_flight: u32,
-    pub allow_net: Vec<String>,
-    pub log_inputs: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_kb: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_in_flight: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_net: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_inputs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke_input: Option<String>,
 }
 
-impl Default for CloudFunctionConfig {
-    fn default() -> Self {
-        Self {
-            entry: String::new(),
-            description: None,
-            memory_kb: 16_384,
-            fuel: 25_000_000,
-            timeout_ms: 5_000,
-            max_in_flight: 2,
-            allow_net: Vec::new(),
-            log_inputs: false,
-            smoke_input: None,
+impl CloudFunctionConfig {
+    pub fn effective_memory_kb(&self) -> usize {
+        self.memory_kb.unwrap_or(DEFAULT_LOCAL_MEMORY_KB)
+    }
+
+    pub fn effective_fuel(&self) -> u64 {
+        self.fuel.unwrap_or(DEFAULT_LOCAL_FUEL)
+    }
+
+    pub fn effective_timeout_ms(&self) -> u64 {
+        self.timeout_ms.unwrap_or(DEFAULT_LOCAL_TIMEOUT_MS)
+    }
+
+    pub fn effective_allow_net(&self) -> &[String] {
+        self.allow_net.as_deref().unwrap_or(&[])
+    }
+
+    /// Serializes only explicitly configured function settings for remote plan/apply/deploy
+    /// payloads, omitting unset keys so Slice Cloud applies plan defaults or preserves live values.
+    pub fn to_settings_json(&self) -> serde_json::Value {
+        let mut settings = serde_json::Map::new();
+        if let Some(v) = self.memory_kb {
+            settings.insert("memoryKb".to_string(), json!(v));
         }
+        if let Some(v) = self.fuel {
+            settings.insert("fuel".to_string(), json!(v));
+        }
+        if let Some(v) = self.timeout_ms {
+            settings.insert("timeoutMs".to_string(), json!(v));
+        }
+        if let Some(v) = self.max_in_flight {
+            settings.insert("maxInFlight".to_string(), json!(v));
+        }
+        if let Some(v) = &self.allow_net {
+            settings.insert("allowNet".to_string(), json!(v));
+        }
+        if let Some(v) = self.log_inputs {
+            settings.insert("logInputs".to_string(), json!(v));
+        }
+        serde_json::Value::Object(settings)
     }
 }
 
@@ -246,7 +288,7 @@ impl CloudManifest {
                                     file_label, line_no, n
                                 )));
                             }
-                            f.memory_kb = n as usize;
+                            f.memory_kb = Some(n as usize);
                         }
                         "fuel" => {
                             let n = parse_u64(val, file_label, line_no)?;
@@ -256,7 +298,7 @@ impl CloudManifest {
                                     file_label, line_no, n
                                 )));
                             }
-                            f.fuel = n;
+                            f.fuel = Some(n);
                         }
                         "timeout_ms" => {
                             let n = parse_u64(val, file_label, line_no)?;
@@ -266,7 +308,7 @@ impl CloudManifest {
                                     file_label, line_no, n
                                 )));
                             }
-                            f.timeout_ms = n;
+                            f.timeout_ms = Some(n);
                         }
                         "max_in_flight" => {
                             let n = parse_u64(val, file_label, line_no)?;
@@ -276,12 +318,12 @@ impl CloudManifest {
                                     file_label, line_no, n
                                 )));
                             }
-                            f.max_in_flight = n as u32;
+                            f.max_in_flight = Some(n as u32);
                         }
                         "allow_net" => {
-                            f.allow_net = parse_string_array(val, file_label, line_no)?;
+                            f.allow_net = Some(parse_string_array(val, file_label, line_no)?);
                         }
-                        "log_inputs" => f.log_inputs = parse_bool(val, file_label, line_no)?,
+                        "log_inputs" => f.log_inputs = Some(parse_bool(val, file_label, line_no)?),
                         "smoke_input" => {
                             f.smoke_input = Some(parse_string(val, file_label, line_no)?)
                         }
@@ -410,17 +452,7 @@ impl CloudManifest {
                 .and_then(|s| s.clone())
                 .unwrap_or(serde_json::Value::Null);
             obj.insert("schema".to_string(), schema_val);
-            obj.insert(
-                "settings".to_string(),
-                json!({
-                    "memoryKb": f.memory_kb,
-                    "fuel": f.fuel,
-                    "timeoutMs": f.timeout_ms,
-                    "maxInFlight": f.max_in_flight,
-                    "allowNet": f.allow_net,
-                    "logInputs": f.log_inputs,
-                }),
-            );
+            obj.insert("settings".to_string(), f.to_settings_json());
             fns_map.insert(name.clone(), serde_json::Value::Object(obj));
         }
 
