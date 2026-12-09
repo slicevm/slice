@@ -42,6 +42,9 @@ pub(crate) fn print_usage() {
         "  slice cloud <subcommand>                       Manage Slice Cloud accounts, functions, MCP servers, and API keys (slice cloud help)"
     );
     println!(
+        "  slice upgrade [--check] [--json]               Check for or install the latest Slice CLI release"
+    );
+    println!(
         "  slice repl                                     Start interactive SES-Locked TypeScript/JS shell"
     );
     println!(

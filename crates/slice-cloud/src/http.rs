@@ -357,17 +357,18 @@ impl CloudHttpClient {
 
     fn maybe_emit_update_notice(&self, latest: &str) {
         let trimmed = latest.trim();
-        if trimmed.is_empty() || trimmed == self.config.cli_version {
+        if !crate::upgrade::is_strictly_newer(trimmed, &self.config.cli_version) {
             return;
         }
         let should_emit = match &self.store {
             Some(store) => store.should_emit_update_notice(trimmed, now_unix_secs()),
             None => false,
         };
-        if should_emit {
+        if should_emit && !crate::upgrade::is_update_notice_suppressed() {
+            let method = crate::upgrade::detect_install_method();
             eprintln!(
-                "notice: a newer slice CLI (v{}) is available (current: v{})",
-                trimmed, self.config.cli_version
+                "{}",
+                crate::upgrade::format_update_notice(trimmed, &self.config.cli_version, method)
             );
         }
     }
@@ -1148,6 +1149,7 @@ fn is_rate_limited_body(body: &[u8]) -> bool {
 
 fn map_426_error(resp: &HttpResponse) -> CloudError {
     let rid = resp.request_id();
+    let hint = crate::upgrade::format_update_hint(crate::upgrade::detect_install_method());
     if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&resp.body)
         && let Some(err) = val.get("error")
     {
@@ -1158,13 +1160,16 @@ fn map_426_error(resp: &HttpResponse) -> CloudError {
         let msg = err
             .get("message")
             .and_then(|v| v.as_str())
-            .map(|m| format!("upgrade slice to {} or newer ({})", min_ver, m))
-            .unwrap_or_else(|| format!("upgrade slice to {} or newer", min_ver));
+            .map(|m| format!("upgrade slice to {} or newer ({}). {}", min_ver, m, hint))
+            .unwrap_or_else(|| format!("upgrade slice to {} or newer. {}", min_ver, hint));
         return CloudError::new("cli_outdated", msg, ExitCode::Unexpected).with_request_id(rid);
     }
     CloudError::new(
         "cli_outdated",
-        "upgrade slice to the latest version to talk to Slice Cloud",
+        format!(
+            "upgrade slice to the latest version to talk to Slice Cloud. {}",
+            hint
+        ),
         ExitCode::Unexpected,
     )
     .with_request_id(rid)

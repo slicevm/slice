@@ -522,7 +522,8 @@ pub fn run_loopback_pkce_flow_with_device_name(
         ));
     }
 
-    let code = wait_for_loopback_callback(&listener, &state, timeout)?;
+    let code =
+        wait_for_loopback_callback_for_origin(&listener, &state, timeout, Some(client.base_url()))?;
 
     let body = form_urlencode(&[
         ("grant_type", "authorization_code"),
@@ -540,6 +541,33 @@ pub fn run_loopback_pkce_flow_with_device_name(
     resp.json()
 }
 
+/// Hosted Slice Cloud post-login landing page (used for `302` redirect when targeting `slicevm.com`).
+pub const CLI_SIGNED_IN_REDIRECT_URL: &str = "https://slicevm.com/console/cli-signed-in/";
+
+/// Hosted Slice Cloud denied-consent landing page (used for `302` redirect when targeting `slicevm.com`).
+pub const CLI_DENIED_REDIRECT_URL: &str = "https://slicevm.com/console/cli-denied/";
+
+/// Returns `true` when `api_base_url` points at the hosted `slicevm.com` control plane.
+pub(crate) fn is_hosted_slicevm_origin(api_base_url: Option<&str>) -> bool {
+    let Some(raw) = api_base_url else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+    else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    host == "slicevm.com" || host.ends_with(".slicevm.com")
+}
+
 /// Accepts loopback HTTP callback requests until a valid `GET /callback?code=...&state=...` arrives
 /// or `timeout` elapses. Exposed for mock-server integration testing.
 pub fn wait_for_loopback_callback(
@@ -547,6 +575,19 @@ pub fn wait_for_loopback_callback(
     expected_state: &str,
     timeout: Duration,
 ) -> Result<String, CloudError> {
+    wait_for_loopback_callback_for_origin(listener, expected_state, timeout, None)
+}
+
+/// Like [`wait_for_loopback_callback`], redirecting to hosted `slicevm.com` completion/denial pages
+/// when `api_base_url` targets `slicevm.com`, and serving styled self-contained HTML for local
+/// error states or non-`slicevm.com` API origins (`#315`).
+pub fn wait_for_loopback_callback_for_origin(
+    listener: &TcpListener,
+    expected_state: &str,
+    timeout: Duration,
+    api_base_url: Option<&str>,
+) -> Result<String, CloudError> {
+    let use_hosted_redirect = is_hosted_slicevm_origin(api_base_url);
     let _ = listener.set_nonblocking(true);
     let deadline = Instant::now() + timeout;
 
@@ -579,12 +620,12 @@ pub fn wait_for_loopback_callback(
                     }
                 }
                 if total > LOOPBACK_MAX_REQUEST_BYTES {
-                    let _ = write_http_html(
-                        &mut stream,
-                        413,
-                        "Payload Too Large",
-                        "<h1>Request too large</h1>",
+                    let body = render_callback_html(
+                        "Request too large",
+                        "Request too large",
+                        "Please retry from the Slice CLI.",
                     );
+                    let _ = write_http_html(&mut stream, 413, "Payload Too Large", &body);
                     continue;
                 }
                 let req_str = String::from_utf8_lossy(&buf[..total]);
@@ -594,7 +635,12 @@ pub fn wait_for_loopback_callback(
                 let target = parts.next().unwrap_or("");
 
                 if method != "GET" || !target.starts_with("/callback") {
-                    let _ = write_http_html(&mut stream, 404, "Not Found", "<h1>Not Found</h1>");
+                    let body = render_callback_html(
+                        "Not Found",
+                        "Not Found",
+                        "Return to your terminal and retry from the Slice CLI.",
+                    );
+                    let _ = write_http_html(&mut stream, 404, "Not Found", &body);
                     continue;
                 }
 
@@ -608,22 +654,26 @@ pub fn wait_for_loopback_callback(
                     .unwrap_or("");
 
                 if !constant_time_eq(got_state.as_bytes(), expected_state.as_bytes()) {
-                    let _ = write_http_html(
-                        &mut stream,
-                        400,
-                        "Bad Request",
-                        "<h1>Invalid OAuth state</h1><p>Please retry from the Slice CLI.</p>",
+                    let body = render_callback_html(
+                        "Invalid OAuth state",
+                        "Invalid OAuth state",
+                        "Please retry from the Slice CLI.",
                     );
+                    let _ = write_http_html(&mut stream, 400, "Bad Request", &body);
                     continue;
                 }
 
                 if let Some((_, err_code)) = params.iter().find(|(k, _)| k == "error") {
-                    let _ = write_http_html(
-                        &mut stream,
-                        400,
-                        "Authorization Denied",
-                        "<h1>Authorization denied</h1><p>You can close this tab.</p>",
-                    );
+                    if use_hosted_redirect {
+                        let _ = write_http_redirect(&mut stream, CLI_DENIED_REDIRECT_URL);
+                    } else {
+                        let body = render_callback_html(
+                            "Authorization denied",
+                            "Authorization denied",
+                            "You can close this tab and return to your terminal.",
+                        );
+                        let _ = write_http_html(&mut stream, 400, "Authorization Denied", &body);
+                    }
                     return Err(CloudError::auth(
                         err_code.clone(),
                         format!("authorization failed: {}", err_code),
@@ -633,21 +683,25 @@ pub fn wait_for_loopback_callback(
                 if let Some((_, code)) = params.iter().find(|(k, _)| k == "code")
                     && !code.is_empty()
                 {
-                    let _ = write_http_html(
-                        &mut stream,
-                        200,
-                        "OK",
-                        "<!doctype html><html><body><h1>Signed in to Slice Cloud</h1><p>You can close this tab and return to your terminal.</p></body></html>",
-                    );
+                    if use_hosted_redirect {
+                        let _ = write_http_redirect(&mut stream, CLI_SIGNED_IN_REDIRECT_URL);
+                    } else {
+                        let body = render_callback_html(
+                            "Signed in to Slice Cloud",
+                            "Signed in to Slice Cloud",
+                            "You can close this tab and return to your terminal.",
+                        );
+                        let _ = write_http_html(&mut stream, 200, "OK", &body);
+                    }
                     return Ok(code.clone());
                 }
 
-                let _ = write_http_html(
-                    &mut stream,
-                    400,
-                    "Bad Request",
-                    "<h1>Missing authorization code</h1>",
+                let body = render_callback_html(
+                    "Missing authorization code",
+                    "Missing authorization code",
+                    "Please retry from the Slice CLI.",
                 );
+                let _ = write_http_html(&mut stream, 400, "Bad Request", &body);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(25));
@@ -976,6 +1030,31 @@ fn open_browser_url(url: &str) -> Result<(), std::io::Error> {
     }
 }
 
+fn render_callback_html(title: &str, heading: &str, message: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>{title} - Slice CLI</title>\
+         <style>\
+         :root{{color-scheme:light dark;--bg:#fafafa;--card:#fff;--fg:#0a0a0b;--muted:#52525b;--border:#e8e8eb}}\
+         @media(prefers-color-scheme:dark){{:root{{--bg:#0a0a0b;--card:#141417;--fg:#fafafa;--muted:#a1a1aa;--border:#27272a}}}}\
+         body{{margin:0;font:16px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--bg);color:var(--fg);display:grid;place-items:center;min-height:100vh}}\
+         main{{max-width:440px;margin:24px;padding:28px 32px;background:var(--card);border:1px solid var(--border);border-radius:14px}}\
+         h1{{margin:0 0 8px;font-size:22px;line-height:1.3}}\
+         p{{margin:0;color:var(--muted)}}\
+         </style></head><body><main><h1>{heading}</h1><p>{message}</p></main></body></html>"
+    )
+}
+
+fn write_http_redirect(stream: &mut std::net::TcpStream, location: &str) -> std::io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 302 Found\r\nLocation: {}\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        location
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()
+}
+
 fn write_http_html(
     stream: &mut std::net::TcpStream,
     status: u16,
@@ -983,7 +1062,7 @@ fn write_http_html(
     body: &str,
 ) -> std::io::Result<()> {
     let resp = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+        "HTTP/1.1 {} {}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
         status,
         reason,
         body.len(),
@@ -1096,4 +1175,110 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    fn send_loopback_request(addr: std::net::SocketAddr, path: &str) -> String {
+        let mut s = TcpStream::connect(addr).expect("connect loopback");
+        s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).expect("write request");
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        resp
+    }
+
+    #[test]
+    fn test_issue_315_is_hosted_slicevm_origin() {
+        assert!(is_hosted_slicevm_origin(Some("https://api.slicevm.com")));
+        assert!(is_hosted_slicevm_origin(Some("https://slicevm.com")));
+        assert!(is_hosted_slicevm_origin(Some(
+            "https://api.slicevm.com:443/v1"
+        )));
+        assert!(!is_hosted_slicevm_origin(Some("http://127.0.0.1:8787")));
+        assert!(!is_hosted_slicevm_origin(Some("http://api.slicevm.com")));
+        assert!(!is_hosted_slicevm_origin(Some("https://evilslicevm.com")));
+        assert!(!is_hosted_slicevm_origin(None));
+    }
+
+    #[test]
+    fn test_issue_315_hosted_origin_redirects_signed_in_and_denied_without_leaking_params() {
+        // 1. Hosted signed-in -> 302 Location: https://slicevm.com/console/cli-signed-in/
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            send_loopback_request(addr, "/callback?code=secret_code_123&state=state_ok")
+        });
+        let code = wait_for_loopback_callback_for_origin(
+            &listener,
+            "state_ok",
+            Duration::from_secs(5),
+            Some("https://api.slicevm.com"),
+        )
+        .expect("code should be returned");
+        assert_eq!(code, "secret_code_123");
+        let resp = handle.join().unwrap();
+        assert!(resp.starts_with("HTTP/1.1 302 Found\r\n"), "resp: {resp}");
+        assert!(
+            resp.contains(&format!("Location: {CLI_SIGNED_IN_REDIRECT_URL}\r\n")),
+            "resp: {resp}"
+        );
+        assert!(
+            !resp.contains("secret_code_123") && !resp.contains("state_ok"),
+            "redirect must not carry sensitive query params: {resp}"
+        );
+
+        // 2. Hosted access_denied -> 302 Location: https://slicevm.com/console/cli-denied/
+        let listener2 = TcpListener::bind("127.0.0.1:0").expect("bind2");
+        let addr2 = listener2.local_addr().unwrap();
+        let handle2 = std::thread::spawn(move || {
+            send_loopback_request(addr2, "/callback?error=access_denied&state=state_ok")
+        });
+        let err = wait_for_loopback_callback_for_origin(
+            &listener2,
+            "state_ok",
+            Duration::from_secs(5),
+            Some("https://api.slicevm.com"),
+        )
+        .expect_err("denied must return auth error");
+        assert_eq!(err.code, "access_denied");
+        let resp2 = handle2.join().unwrap();
+        assert!(
+            resp2.starts_with("HTTP/1.1 302 Found\r\n"),
+            "resp2: {resp2}"
+        );
+        assert!(
+            resp2.contains(&format!("Location: {CLI_DENIED_REDIRECT_URL}\r\n")),
+            "resp2: {resp2}"
+        );
+    }
+
+    #[test]
+    fn test_issue_315_local_origin_and_invalid_state_return_styled_html() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let bad = send_loopback_request(addr, "/callback?code=x&state=wrong");
+            let ok = send_loopback_request(addr, "/callback?code=local_code&state=good");
+            (bad, ok)
+        });
+        let code = wait_for_loopback_callback_for_origin(
+            &listener,
+            "good",
+            Duration::from_secs(5),
+            Some("http://127.0.0.1:8787"),
+        )
+        .expect("local callback succeeds");
+        assert_eq!(code, "local_code");
+        let (bad_resp, ok_resp) = handle.join().unwrap();
+        assert!(bad_resp.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+        assert!(bad_resp.contains("<style>") && bad_resp.contains("Invalid OAuth state"));
+        assert!(ok_resp.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(ok_resp.contains("<style>") && ok_resp.contains("Signed in to Slice Cloud"));
+    }
 }
