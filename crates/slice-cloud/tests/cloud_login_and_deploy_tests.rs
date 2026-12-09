@@ -204,10 +204,10 @@ description = "Run sales chart"
     assert_eq!(cloud.account.as_deref(), Some("acc_12345"));
     let f = cloud.functions.get("sales_chart").expect("sales_chart fn");
     assert_eq!(f.entry, "./src/sales_chart.ts");
-    assert_eq!(f.memory_kb, 65536);
-    assert_eq!(f.fuel, 25_000_000);
-    assert_eq!(f.timeout_ms, 3000);
-    assert_eq!(f.allow_net, vec!["api.stripe.com".to_string()]);
+    assert_eq!(f.memory_kb, Some(65536));
+    assert_eq!(f.fuel, Some(25_000_000));
+    assert_eq!(f.timeout_ms, Some(3000));
+    assert_eq!(f.allow_net, Some(vec!["api.stripe.com".to_string()]));
     assert!(f.smoke_input.is_some());
 
     let mcp = cloud
@@ -345,12 +345,12 @@ fn function_contract_rewrite_and_local_execution() {
     let cfg = CloudFunctionConfig {
         entry: "./fn.ts".to_string(),
         description: None,
-        memory_kb: 65536,
-        fuel: 50_000_000,
-        timeout_ms: 5000,
-        allow_net: vec![],
-        log_inputs: false,
-        max_in_flight: 10,
+        memory_kb: Some(65536),
+        fuel: Some(50_000_000),
+        timeout_ms: Some(5000),
+        allow_net: Some(vec![]),
+        log_inputs: Some(false),
+        max_in_flight: Some(10),
         smoke_input: None,
     };
 
@@ -438,12 +438,12 @@ fn function_bundler_inlines_local_and_npm_deps_and_rejects_conflicting_default()
     let cfg = CloudFunctionConfig {
         entry: "./src/entry.ts".to_string(),
         description: None,
-        memory_kb: 65536,
-        fuel: 50_000_000,
-        timeout_ms: 5000,
-        allow_net: vec![],
-        log_inputs: false,
-        max_in_flight: 10,
+        memory_kb: Some(65536),
+        fuel: Some(50_000_000),
+        timeout_ms: Some(5000),
+        allow_net: Some(vec![]),
+        log_inputs: Some(false),
+        max_in_flight: Some(10),
         smoke_input: None,
     };
     let res =
@@ -1444,6 +1444,10 @@ description = "Reports MCP"
     assert!(srv_spec.get("codeMode").is_none());
     assert!(srv_spec.get("dailyRunCap").is_none());
     assert!(srv_spec.get("logInputs").is_none());
+    assert_eq!(
+        plan_body["spec"]["functions"]["hello"]["settings"],
+        json!({})
+    );
 
     unsafe {
         std::env::remove_var("SLICE_CONFIG_DIR");
@@ -1451,4 +1455,38 @@ description = "Reports MCP"
         std::env::remove_var("SLICE_CLOUD_ALLOW_INSECURE_HTTP");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn issue_301_unset_function_settings_omitted_from_plan_spec() {
+    let toml_src = r#"
+[cloud.functions.sales_chart]
+entry = "./src/sales_chart.ts"
+description = "Summarize quarterly sales"
+timeout_ms = 5000
+smoke_input = '{"region":"emea","amounts":[10,20]}'
+
+[cloud.functions.bare]
+entry = "./src/bare.ts"
+"#;
+    let manifest = CloudManifest::parse_str(toml_src, "slice.toml").expect("parse");
+    let spec = manifest.to_spec(&BTreeMap::new());
+
+    assert_eq!(
+        spec["functions"]["sales_chart"]["settings"],
+        json!({ "timeoutMs": 5000 })
+    );
+    assert_eq!(spec["functions"]["bare"]["settings"], json!({}));
+
+    let bare = manifest.functions.get("bare").expect("bare fn");
+    assert_eq!(bare.memory_kb, None);
+    assert_eq!(bare.fuel, None);
+    assert_eq!(bare.timeout_ms, None);
+    assert_eq!(bare.max_in_flight, None);
+    assert_eq!(bare.allow_net, None);
+    assert_eq!(bare.log_inputs, None);
+    assert_eq!(bare.effective_memory_kb(), 16_384);
+    assert_eq!(bare.effective_fuel(), 25_000_000);
+    assert_eq!(bare.effective_timeout_ms(), 5_000);
+    assert!(bare.effective_allow_net().is_empty());
 }
