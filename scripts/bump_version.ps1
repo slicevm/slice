@@ -57,6 +57,9 @@ $UpdatedCargoToml = [regex]::Replace(
     '(?m)(^\[workspace\.package\]\s*\r?\nversion\s*=\s*)"\d+\.\d+\.\d+"',
     "`${1}`"$NewVersion`""
 )
+if ($UpdatedCargoToml -eq $CargoToml) {
+    throw "Failed to update [workspace.package] version in Cargo.toml to $NewVersion"
+}
 [System.IO.File]::WriteAllText($CargoTomlPath, $UpdatedCargoToml)
 Write-Host "  [updated] Cargo.toml"
 

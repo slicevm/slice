@@ -36,6 +36,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Verify Cargo.toml workspace version matches release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          EXPECTED="${TAG#v}"
+          ACTUAL="$(awk '/^\[workspace\.package\]/{flag=1;next}/^\[/{flag=0}flag && /^version *=/{gsub(/[ "'\r']/,"",$3);print $3;exit}' Cargo.toml)"
+          echo "Tag version: $EXPECTED | Cargo.toml version: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::Cargo.toml [workspace.package] version ($ACTUAL) does not match release tag ($TAG)"
+            exit 1
+          fi
+
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -46,6 +60,32 @@ jobs:
 
       - name: Build optimized release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Verify built binary --version matches release tag (Unix)
+        if: startsWith(github.ref, 'refs/tags/v') && (runner.os == 'Linux' || runner.os == 'macOS')
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ACTUAL="$(./target/${{ matrix.target }}/release/slice --version | tr -d '\r\n')"
+          echo "Built binary --version: $ACTUAL (expected: $TAG)"
+          if [ "$ACTUAL" != "$TAG" ]; then
+            echo "::error::Built slice binary reports '$ACTUAL' instead of '$TAG'"
+            exit 1
+          fi
+
+      - name: Verify built binary --version matches release tag (Windows)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $actual = (& ".\target\${{ matrix.target }}\release\slice.exe" --version).Trim()
+          Write-Host "Built binary --version: $actual (expected: $env:TAG)"
+          if ($actual -ne $env:TAG) {
+            Write-Error "Built slice.exe reports '$actual' instead of '$env:TAG'"
+            exit 1
+          }
 
       - name: Package Unix (Linux and macOS) release archive
         if: runner.os == 'Linux' || runner.os == 'macOS'
