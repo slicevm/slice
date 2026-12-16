@@ -41,6 +41,7 @@ fn build_tls_client_config(extra_ders: &[Vec<u8>]) -> Arc<rustls::ClientConfig> 
         let cert = rustls_pki_types::CertificateDer::from(der.clone());
         let _ = root_store.add(cert);
     }
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

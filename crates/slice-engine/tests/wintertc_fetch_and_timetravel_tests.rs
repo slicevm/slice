@@ -829,6 +829,7 @@ fn test_phase_n1_tls13_https_keepalive_pooling_chunked_and_redirect_ssrf_guard()
         let key = rustls_pki_types::PrivateKeyDer::Pkcs8(
             rustls_pki_types::PrivatePkcs8KeyDer::from(TEST_SERVER_KEY_DER.to_vec()),
         );
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let srv_cfg = Arc::new(
             rustls::ServerConfig::builder_with_provider(provider)
@@ -1223,6 +1224,7 @@ fn test_outbound_fetch_port_isolation_authority_alignment_and_https_proxy_connec
         let key = rustls_pki_types::PrivateKeyDer::Pkcs8(
             rustls_pki_types::PrivatePkcs8KeyDer::from(SERVER_KEY_DER.to_vec()),
         );
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let srv_cfg = Arc::new(
             rustls::ServerConfig::builder_with_provider(provider)

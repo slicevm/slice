@@ -265,6 +265,7 @@ fn test_issue_270_tls_https_roundtrip_chunked_426_retries_proxy_and_redaction() 
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
             rustls::pki_types::PrivatePkcs8KeyDer::from(TEST_SERVER_KEY_DER.to_vec()),
         );
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let srv_cfg = Arc::new(
             rustls::ServerConfig::builder_with_provider(provider)
@@ -457,6 +458,7 @@ fn test_issue_270_tls_https_roundtrip_chunked_426_retries_proxy_and_redaction() 
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
             rustls::pki_types::PrivatePkcs8KeyDer::from(TEST_SERVER_KEY_DER.to_vec()),
         );
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let srv_cfg = Arc::new(
             rustls::ServerConfig::builder_with_provider(provider)

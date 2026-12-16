@@ -456,7 +456,7 @@ fn collect_binding_pattern_names(pat: &oxc::ast::ast::BindingPattern<'_>, out: &
             }
         }
         BindingPattern::ArrayPattern(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr.elements.iter().filter_map(|e| e.as_binding_pattern()) {
                 collect_binding_pattern_names(elem, out);
             }
             if let Some(rest) = &arr.rest {
