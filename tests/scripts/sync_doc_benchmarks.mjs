@@ -203,6 +203,46 @@ function updateFileWithMarkers(filePath, relativeToLatestMd, relativeToReportsDi
   return true;
 }
 
+function syncReadmeHeroAndComparisonTable(filePath, report) {
+  let content = fs.readFileSync(filePath, "utf8");
+  const ver = report.metadata.version;
+  const linux = report.microvm.linux;
+  const updated = content
+    .replace(
+      /img\.shields\.io\/badge\/version-v\d+\.\d+\.\d+-blue/g,
+      `img.shields.io/badge/version-v${ver}-blue`
+    )
+    .replace(
+      /\| Capability \| Slice \(`v\d+\.\d+\.\d+`, Linux `x86_64`\) \|/,
+      `| Capability | Slice (\`v${ver}\`, Linux \`x86_64\`) |`
+    )
+    .replace(
+      /\| \*\*Cold Start Latency\*\* \| \*\*`[\d.]+ us` P50\*\* \(`[\d.]+ us` P99\) \|/,
+      `| **Cold Start Latency** | **\`${linux.coldP50Us.toFixed(2)} us\` P50** (\`${linux.coldP99Us.toFixed(2)} us\` P99) |`
+    )
+    .replace(
+      /\| \*\*1,000-Tenant Density\*\* \| \*\*`[\d.]+ ms` total \(`[\d.]+ MB` RSS\)\*\* \|/,
+      `| **1,000-Tenant Density** | **\`${linux.swarm1000Ms.toFixed(2)} ms\` total (\`${linux.swarm1000RssMb.toFixed(2)} MB\` RSS)** |`
+    );
+  if (updated !== content) {
+    fs.writeFileSync(filePath, updated, "utf8");
+    console.log(`  [Synced Hero/Table] ${path.relative(ROOT_DIR, filePath)}`);
+  }
+}
+
+function syncTestsReadmeVersion(filePath, report) {
+  let content = fs.readFileSync(filePath, "utf8");
+  const ver = report.metadata.version;
+  const updated = content.replace(
+    /- \*\*Slice \(`v\d+\.\d+\.\d+` - /,
+    `- **Slice (\`v${ver}\` - `
+  );
+  if (updated !== content) {
+    fs.writeFileSync(filePath, updated, "utf8");
+    console.log(`  [Synced Version] ${path.relative(ROOT_DIR, filePath)}`);
+  }
+}
+
 function main() {
   if (!fs.existsSync(LATEST_JSON_PATH)) {
     console.error(`Error: ${LATEST_JSON_PATH} not found. Run generate_bench_report.mjs first.`);
@@ -211,15 +251,19 @@ function main() {
 
   const report = JSON.parse(fs.readFileSync(LATEST_JSON_PATH, "utf8"));
 
+  const readmePath = path.join(ROOT_DIR, "README.md");
+  syncReadmeHeroAndComparisonTable(readmePath, report);
   updateFileWithMarkers(
-    path.join(ROOT_DIR, "README.md"),
+    readmePath,
     "./tests/reports/latest.md",
     "./tests/reports",
     report,
     true
   );
+  const testsReadmePath = path.join(ROOT_DIR, "tests/README.md");
+  syncTestsReadmeVersion(testsReadmePath, report);
   updateFileWithMarkers(
-    path.join(ROOT_DIR, "tests/README.md"),
+    testsReadmePath,
     "./reports/latest.md",
     "./reports",
     report,

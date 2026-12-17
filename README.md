@@ -7,7 +7,7 @@
 Run untrusted LLM code, customer plugins, and edge services in `~1 us` cold starts and `13 - 23 MB` RSS -- with memory & CPU limits, network allowlists, secret-leak blocking, and `< 5 us` state rollbacks built in.
 
 [![CI](https://github.com/slicevm/slice/actions/workflows/ci.yml/badge.svg)](https://github.com/slicevm/slice/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.17.0-blue)](https://github.com/slicevm/slice/releases)
+[![Version](https://img.shields.io/badge/version-v0.17.2-blue)](https://github.com/slicevm/slice/releases)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](./LICENSE-MIT)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-33%20workloads-brightgreen)](./tests/reports/latest.md)
@@ -62,10 +62,10 @@ irm https://raw.githubusercontent.com/slicevm/slice/main/scripts/install.ps1 | i
 
 When running LLM-generated code, customer plugins, or thousands of isolated tenants on one node, containers and microVMs pay a massive tax in cold starts, RAM, and orchestration. Slice sandboxes execution directly inside a pure-Rust runtime with zero external daemon:
 
-| Capability | Slice (`v0.17.0`, Linux `x86_64`) | WASM Sandboxes (`Wasmtime` / `Pyodide`) | Local Docker Containers | Cloud MicroVM Sandboxes |
+| Capability | Slice (`v0.17.2`, Linux `x86_64`) | WASM Sandboxes (`Wasmtime` / `Pyodide`) | Local Docker Containers | Cloud MicroVM Sandboxes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Cold Start Latency** | **`1.60 us` P50** (`1.99 us` P99) | `15 - 200+ ms` | `200 - 900 ms` | `150 - 1,900 ms` |
-| **1,000-Tenant Density** | **`1.95 ms` total (`8.62 MB` RSS)** | Seconds / hundreds of MB | Minutes / GBs of RAM | Seconds / GBs of RAM |
+| **Cold Start Latency** | **`0.69 us` P50** (`1.32 us` P99) | `15 - 200+ ms` | `200 - 900 ms` | `150 - 1,900 ms` |
+| **1,000-Tenant Density** | **`0.94 ms` total (`9.00 MB` RSS)** | Seconds / hundreds of MB | Minutes / GBs of RAM | Seconds / GBs of RAM |
 | **Language & Ecosystem** | **Full ES2024+ TypeScript, npm, WinterTC, `node:*`, Wasm** | Limited subset / heavy runtime | Full OS image | Full OS image |
 | **Default Permissions** | **Deny-all** (explicit FS, net, env, exec allowlists) | Capability-based | Container flags | VM boundary |
 | **State Rollbacks** | **`< 5 us` in-memory VFS + KV snapshots** | Manual / external | Slow image commits | Slow disk/VM snapshots |
