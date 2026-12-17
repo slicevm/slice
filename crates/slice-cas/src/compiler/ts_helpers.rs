@@ -323,7 +323,7 @@ fn binding_pattern_declares_ident(pat: &oxc::ast::ast::BindingPattern<'_>, targe
         oxc::ast::ast::BindingPattern::ArrayPattern(arr) => {
             arr.elements
                 .iter()
-                .flatten()
+                .filter_map(|e| e.as_binding_pattern())
                 .any(|e| binding_pattern_declares_ident(e, target))
                 || arr
                     .rest

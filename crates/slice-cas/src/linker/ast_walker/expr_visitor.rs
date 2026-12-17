@@ -23,7 +23,7 @@ where
                 }
             }
             BindingPattern::ArrayPattern(arr) => {
-                for el in arr.elements.iter().flatten() {
+                for el in arr.elements.iter().filter_map(|e| e.as_binding_pattern()) {
                     walk_pat(el, visit);
                 }
                 if let Some(r) = &arr.rest {

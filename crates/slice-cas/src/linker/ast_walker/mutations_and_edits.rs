@@ -63,7 +63,11 @@ pub fn collect_mutated_binding_names(
                 }
             }
             AssignmentTarget::ArrayAssignmentTarget(arr) => {
-                for el in arr.elements.iter().flatten() {
+                for el in arr
+                    .elements
+                    .iter()
+                    .filter_map(|e| e.as_assignment_target_maybe_default())
+                {
                     collect_maybe_default(el, out);
                 }
                 if let Some(rest) = &arr.rest {
@@ -101,7 +105,11 @@ pub fn collect_mutated_binding_names(
                 }
             }
             AssignmentTargetMaybeDefault::ArrayAssignmentTarget(arr) => {
-                for el in arr.elements.iter().flatten() {
+                for el in arr
+                    .elements
+                    .iter()
+                    .filter_map(|e| e.as_assignment_target_maybe_default())
+                {
                     collect_maybe_default(el, out);
                 }
                 if let Some(rest) = &arr.rest {
