@@ -1758,3 +1758,118 @@ fn test_issue_152_single_pass_slice_env_precedence_decode_raw_and_sliceexe_trail
     );
     assert!(String::from_utf8_lossy(&child_out.stdout).contains("ISSUE_152_CHILD_OK"));
 }
+
+#[test]
+fn test_issue_329_packed_cas_export_named_as_default_dispatches_fetch() {
+    let dir = std::env::temp_dir().join(format!("slice_issue_329_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = dir.join("index.ts");
+    std::fs::write(
+        &entry,
+        r#"
+const host = {
+  async fetch(_req: Request) {
+    return new Response("OK_NAMED_AS_DEFAULT");
+  },
+};
+export { host as default };
+"#,
+    )
+    .unwrap();
+    let cas_path = dir.join("repro.cas");
+    crate::cmd_pack(&[
+        dir.to_string_lossy().to_string(),
+        cas_path.to_string_lossy().to_string(),
+    ])
+    .expect("slice pack should succeed");
+
+    let archive = slice_cas::MappedCasArchive::open(&cas_path).expect("open packed .cas");
+    let entry_blob = archive.entrypoint_blob().expect("entrypoint blob");
+    let bc = archive.get_bytecode_slice(entry_blob);
+    let mut iso = slice_engine::SliceIsolate::spawn(
+        "issue-329-packed",
+        1,
+        slice_sandbox::CapabilityToken::pure_compute(),
+        5_000_000,
+        32 * 1024 * 1024,
+    );
+    let req = slice_engine::HttpRequestContext {
+        method: "GET",
+        path: "/",
+        query: "",
+        headers: &[],
+        body: "",
+        body_bytes: None,
+        tenant_id: "issue-329-packed",
+    };
+    let outcome = iso
+        .execute_http_request_fast(bc, Some(&archive), &req)
+        .expect("packed .cas fetch must succeed");
+    assert_eq!(outcome.status_code, 200);
+    assert_eq!(
+        outcome.response_body, "OK_NAMED_AS_DEFAULT",
+        "packed .cas with `export {{ host as default }}` must invoke fetch(), not stringify [object Object]"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_issue_334_allow_env_preserves_env_file_and_leaves_unset_undefined() {
+    let dir = std::env::temp_dir().join(format!("slice_issue_334_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let env_file = dir.join(".env2");
+    std::fs::write(&env_file, "SLICE_TEST_334_KEY=plain-value-123\n").unwrap();
+
+    // 1. `--env-file=.env2 --allow-env=SLICE_TEST_334_KEY` (unset in process env) preserves `.env2` value.
+    let cfg = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &[
+            format!("--env-file={}", env_file.display()),
+            "--allow-env=SLICE_TEST_334_KEY".to_string(),
+        ],
+        false,
+    )
+    .expect("config parses");
+    assert_eq!(
+        cfg.caps
+            .allowed_env_keys
+            .get("SLICE_TEST_334_KEY")
+            .map(String::as_str),
+        Some("plain-value-123")
+    );
+
+    // 2. `--allow-env=SLICE_TEST_334_UNSET_NEVER_DEFINED` (neither env-file nor process env) stays absent (undefined in JS, not "").
+    let cfg_unset = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &["--allow-env=SLICE_TEST_334_UNSET_NEVER_DEFINED".to_string()],
+        false,
+    )
+    .expect("config parses");
+    assert!(
+        !cfg_unset
+            .caps
+            .allowed_env_keys
+            .contains_key("SLICE_TEST_334_UNSET_NEVER_DEFINED"),
+        "unset --allow-env name must stay undefined, not empty string"
+    );
+
+    // 3. Explicit `--allow-env=SLICE_TEST_334_KEY=explicit` still overrides `.env2`.
+    let cfg_explicit = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &[
+            format!("--env-file={}", env_file.display()),
+            "--allow-env=SLICE_TEST_334_KEY=explicit".to_string(),
+        ],
+        false,
+    )
+    .expect("config parses");
+    assert_eq!(
+        cfg_explicit
+            .caps
+            .allowed_env_keys
+            .get("SLICE_TEST_334_KEY")
+            .map(String::as_str),
+        Some("explicit")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -412,8 +412,31 @@ impl<'a> Visit<'a> for TopLevelModuleVisitor {
                     self.signals.has_esm_default_export = true;
                     self.signals.has_top_level_default_export_marker = true;
                 }
+                oxc::ast::ast::Statement::ExportNamedDeclaration(named) => {
+                    self.signals.has_esm_syntax = true;
+                    if !named.export_kind.is_type()
+                        && named
+                            .specifiers
+                            .iter()
+                            .any(|s| !s.export_kind.is_type() && s.exported.name() == "default")
+                    {
+                        self.signals.has_esm_default_export = true;
+                        self.signals.has_top_level_default_export_marker = true;
+                    }
+                }
+                oxc::ast::ast::Statement::ExportFromDeclaration(exp_from) => {
+                    self.signals.has_esm_syntax = true;
+                    if !exp_from.export_kind.is_type()
+                        && exp_from
+                            .specifiers
+                            .iter()
+                            .any(|s| !s.export_kind.is_type() && s.exported.name() == "default")
+                    {
+                        self.signals.has_esm_default_export = true;
+                        self.signals.has_top_level_default_export_marker = true;
+                    }
+                }
                 oxc::ast::ast::Statement::ExportDeclaration(_)
-                | oxc::ast::ast::Statement::ExportNamedDeclaration(_)
                 | oxc::ast::ast::Statement::ExportAllDeclaration(_) => {
                     self.signals.has_esm_syntax = true;
                 }

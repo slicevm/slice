@@ -264,8 +264,7 @@ impl ResolvedExecutionConfig {
                         let vt = val.trim();
                         maybe_register_sensitive_env_dlp(kt, vt, &mut cfg.audit_secrets);
                         cfg.caps = cfg.caps.with_env(kt, vt);
-                    } else {
-                        let env_val = std::env::var(item).unwrap_or_default();
+                    } else if let Ok(env_val) = std::env::var(item) {
                         maybe_register_sensitive_env_dlp(item, &env_val, &mut cfg.audit_secrets);
                         cfg.caps = cfg.caps.with_env(item, env_val);
                     }
@@ -379,7 +378,7 @@ impl ResolvedExecutionConfig {
         }
 
         // 3. Apply explicit CLI inline flags (highest precedence, fail-closed on empty/missing file paths)
-        let mut cli_allow_env_overrides: Vec<(String, String)> = Vec::new();
+        let mut cli_allow_env_overrides: Vec<(String, Option<String>)> = Vec::new();
         let mut arg_idx = 0;
         while arg_idx < args.len() {
             if args[arg_idx] == "--" {
@@ -481,10 +480,9 @@ impl ResolvedExecutionConfig {
             if let Some(kvs) = match_non_empty_flag_value(args, &mut arg_idx, "--allow-env")? {
                 for item in kvs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     if let Some((k, v)) = item.split_once('=') {
-                        cli_allow_env_overrides.push((k.trim().to_string(), v.to_string()));
+                        cli_allow_env_overrides.push((k.trim().to_string(), Some(v.to_string())));
                     } else {
-                        let v = std::env::var(item).unwrap_or_default();
-                        cli_allow_env_overrides.push((item.to_string(), v));
+                        cli_allow_env_overrides.push((item.to_string(), None));
                     }
                 }
                 arg_idx += 1;
@@ -666,9 +664,21 @@ impl ResolvedExecutionConfig {
         for ef in &env_files {
             apply_dotenv_file_with_precedence(ef, &mut cfg.caps, &mut cfg.audit_secrets, true)?;
         }
-        for (k, v) in cli_allow_env_overrides {
-            maybe_register_sensitive_env_dlp(&k, &v, &mut cfg.audit_secrets);
-            cfg.caps = cfg.caps.with_env(k, v);
+        for (k, explicit_val) in cli_allow_env_overrides {
+            match explicit_val {
+                Some(v) => {
+                    maybe_register_sensitive_env_dlp(&k, &v, &mut cfg.audit_secrets);
+                    cfg.caps = cfg.caps.with_env(k, v);
+                }
+                None => {
+                    if let Ok(v) = std::env::var(&k) {
+                        maybe_register_sensitive_env_dlp(&k, &v, &mut cfg.audit_secrets);
+                        cfg.caps = cfg.caps.with_env(k, v);
+                    }
+                    // When unset in the process environment, preserve any value loaded from
+                    // `--env-file` / `slice.toml`, or leave `process.env[k]` as `undefined` (#334).
+                }
+            }
         }
         for sf in &audit_egress_files {
             load_audit_egress_file(sf, &mut cfg.audit_secrets)?;
