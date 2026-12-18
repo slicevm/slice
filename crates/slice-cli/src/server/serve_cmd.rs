@@ -25,6 +25,7 @@ pub(crate) struct AcceptWorkerShared {
     pub(crate) tls_server_cfg: Option<Arc<rustls::ServerConfig>>,
     pub(crate) caps: CapabilityToken,
     pub(crate) audit_secrets: Arc<Vec<String>>,
+    pub(crate) scoped_secrets: Arc<Vec<slice_sandbox::ScopedSecret>>,
     pub(crate) deterministic_seed: Option<u64>,
     pub(crate) fuel_limit: u64,
     pub(crate) mem_limit: usize,
@@ -47,6 +48,7 @@ fn run_accept_worker_loop(initial_slot: u32, shared: &AcceptWorkerShared) {
         shared.deterministic_seed,
         &shared.caps,
         &shared.audit_secrets,
+        &shared.scoped_secrets,
         shared.fuel_limit,
         shared.mem_limit,
     );
@@ -83,6 +85,7 @@ fn run_accept_worker_loop(initial_slot: u32, shared: &AcceptWorkerShared) {
                 shared.deterministic_seed,
                 &shared.caps,
                 &shared.audit_secrets,
+                &shared.scoped_secrets,
                 shared.fuel_limit,
                 shared.mem_limit,
             );
@@ -247,6 +250,7 @@ Slice.respond(
     let fuel_limit = exec_cfg.fuel_limit;
     let mem_limit = exec_cfg.mem_limit;
     let audit_secrets = Arc::new(exec_cfg.audit_secrets);
+    let scoped_secrets = Arc::new(exec_cfg.scoped_secrets);
 
     let tls_server_cfg = match (&tls_cert_opt, &tls_key_opt) {
         (Some(cert_path), Some(key_path)) => Some(load_tls_server_config(cert_path, key_path)?),
@@ -270,6 +274,7 @@ Slice.respond(
         let st_clone = static_table_arc.as_ref().map(Arc::clone);
         let caps_clone = caps.clone();
         let secrets_clone = Arc::clone(&audit_secrets);
+        let scoped_clone = Arc::clone(&scoped_secrets);
 
         let server_thread = std::thread::spawn(move || -> Result<()> {
             SliceIsolate::prewarm_boa_bundle_with_caps(&bc_clone, &caps_clone);
@@ -281,6 +286,7 @@ Slice.respond(
                     deterministic_seed,
                     &caps_clone,
                     &secrets_clone,
+                    &scoped_clone,
                     fuel_limit,
                     mem_limit,
                 );
@@ -365,6 +371,7 @@ Slice.respond(
         tls_server_cfg,
         caps,
         audit_secrets,
+        scoped_secrets,
         deterministic_seed,
         fuel_limit,
         mem_limit,

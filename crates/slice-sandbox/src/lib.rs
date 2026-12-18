@@ -31,7 +31,10 @@ pub use compartment::{
     extension_grant_matches, has_exec_shell_metachar, is_frozen_intrinsic,
 };
 pub use dlp::{
-    RollingEgressDlpScanner, expand_egress_secret_variants, verify_egress_secrets_slice,
+    CompiledScopedSecret, RollingEgressDlpScanner, ScopedSecret, expand_egress_secret_variants,
+    remove_secret_variants, scrub_scoped_secret_values_in_bytes, scrub_scoped_secret_values_in_str,
+    substitute_scoped_placeholders_for_host, verify_egress_secrets_for_host,
+    verify_egress_secrets_non_host, verify_egress_secrets_slice,
 };
 pub use manifest::{
     InlineDirectives, MIN_SENSITIVE_SECRET_LEN, SliceManifest, escape_json_string_into,

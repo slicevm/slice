@@ -42,6 +42,8 @@ pub struct SandboxEvalOptions {
     pub audit_secret: Option<String>,
     #[serde(default)]
     pub audit_secrets: Vec<String>,
+    #[serde(default)]
+    pub scoped_secrets: Vec<slice_sandbox::ScopedSecret>,
     #[serde(default, alias = "allowCheckpoints")]
     pub checkpoints: Option<bool>,
     #[serde(default)]
@@ -331,6 +333,43 @@ impl SliceIsolate {
             child_iso.set_deterministic_seed(Some(seed));
         }
         child_iso.egress_audit_secrets = self.egress_audit_secrets.clone();
+        // Nested `Slice.evalSandbox` children receive a parent's scoped secret ONLY when
+        // explicitly passed in `opts.scoped_secrets` (attenuated to the parent's allowed hosts).
+        // Any parent scoped secret NOT passed on is added to the child's plain audit secrets so
+        // the child cannot exfiltrate its value or placeholder to any host (`#333`).
+        for ps in &self.scoped_secrets {
+            let matching_req = opts.scoped_secrets.iter().find(|req| {
+                req.value == ps.value
+                    || (ps.placeholder.is_some() && req.placeholder == ps.placeholder)
+            });
+            if let Some(req) = matching_req {
+                let mut attenuated_hosts = Vec::new();
+                for h in &req.hosts {
+                    if let Some(canon) = slice_sandbox::canonicalize_net_grant_entry(h)
+                        && ps.hosts.contains(&canon)
+                    {
+                        attenuated_hosts.push(canon);
+                    }
+                }
+                if !attenuated_hosts.is_empty() {
+                    child_iso.add_scoped_secret(slice_sandbox::ScopedSecret {
+                        value: ps.value.clone(),
+                        hosts: attenuated_hosts,
+                        placeholder: ps.placeholder.clone(),
+                    });
+                    continue;
+                }
+            }
+            child_iso.add_egress_audit_secret(ps.value.clone());
+            if let Some(ref ph) = ps.placeholder {
+                child_iso.add_egress_audit_secret(ph.clone());
+            }
+        }
+        if self.scoped_secrets.is_empty() {
+            for req in opts.scoped_secrets {
+                child_iso.add_scoped_secret(req);
+            }
+        }
         if let Some(sec) = opts.audit_secret {
             child_iso.add_egress_audit_secret(sec);
         }
@@ -489,7 +528,7 @@ impl SliceIsolate {
                 self.child_fuel_consumed = self.child_fuel_consumed.saturating_add(child_charged);
                 let raw_stdout = std::mem::take(&mut child_iso.stdout);
                 let raw_stdout_len = raw_stdout.len();
-                let safe_stdout: Vec<String> = if child_iso.egress_audit_secrets.is_empty() {
+                let safe_stdout: Vec<String> = if !child_iso.has_any_egress_secrets() {
                     raw_stdout
                 } else {
                     raw_stdout

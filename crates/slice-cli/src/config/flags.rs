@@ -32,6 +32,8 @@ pub(crate) fn runtime_flag_takes_separate_value(arg: &str) -> bool {
             | "--env-file"
             | "--audit-egress-file"
             | "--audit-egress"
+            | "--secret"
+            | "--secret-plain"
             | "--trace"
             | "--allow-read"
             | "--allow-write"
@@ -161,6 +163,8 @@ pub(crate) fn is_known_slice_runtime_flag(arg: &str) -> bool {
         || arg.starts_with("--env-file=")
         || arg.starts_with("--audit-egress=")
         || arg.starts_with("--audit-egress-file=")
+        || arg.starts_with("--secret=")
+        || arg.starts_with("--secret-plain=")
         || arg.starts_with("--checkpoints=")
         || arg.starts_with("--max-checkpoints=")
         || arg.starts_with("--trace=")

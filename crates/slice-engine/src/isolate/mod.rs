@@ -29,7 +29,6 @@ pub use self::session::{SessionConfig, SessionStepOptions, SessionStepOutcome, S
 pub use self::vfs_drain::{DrainLimits, DrainReport, DrainedFile, SkipReason, SkippedFile};
 
 use crate::parser_and_compiler::compile_source_to_bytecode;
-use crate::state_and_kv::verify_egress_secrets_slice;
 use crate::value_and_ast::{ExecutionTier, JsValue};
 use anyhow::{Result, bail};
 use compact_str::CompactString;
@@ -118,6 +117,7 @@ pub struct SliceIsolate {
     pub(crate) det_prng_state: u64,
     pub(crate) det_clock_ms: u64,
     pub egress_audit_secrets: Vec<String>,
+    pub scoped_secrets: Vec<slice_sandbox::CompiledScopedSecret>,
     pub(crate) recursion_depth: u32,
     pub checkpoints_taken: u32,
     pub restores_performed: u32,
@@ -169,6 +169,7 @@ impl SliceIsolate {
             det_prng_state: 0,
             det_clock_ms: 1_700_000_000_000,
             egress_audit_secrets: Vec::new(),
+            scoped_secrets: Vec::new(),
             recursion_depth: 0,
             checkpoints_taken: 0,
             restores_performed: 0,
@@ -423,6 +424,41 @@ impl SliceIsolate {
         crate::state_and_kv::expand_egress_secret_variants(&s, &mut self.egress_audit_secrets);
     }
 
+    /// Registers a host-scoped secret (`#333`).
+    ///
+    /// Removes any prior plain audit-secret variants of `secret.value` (such as from env-name
+    /// heuristics in `load_dotenv_str`) so scoping is never overridden by blanket auto-blocking.
+    /// When no scoped secrets are registered, outbound requests incur `0.00 ns` extra overhead.
+    pub fn add_scoped_secret(&mut self, secret: slice_sandbox::ScopedSecret) {
+        slice_sandbox::remove_secret_variants(&mut self.egress_audit_secrets, &secret.value);
+        if let Some(compiled) = slice_sandbox::CompiledScopedSecret::from_scoped(secret) {
+            self.scoped_secrets.push(compiled);
+        }
+    }
+
+    /// Generates an opaque per-run cryptographic random placeholder string for a host-scoped secret.
+    pub fn generate_scoped_secret_placeholder() -> String {
+        use ring::rand::{SecureRandom, SystemRandom};
+        let mut bytes = [0u8; 16];
+        let rng = SystemRandom::new();
+        let _ = rng.fill(&mut bytes);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(15 + 32 + 2);
+        out.push_str("__slice_secret_");
+        for b in bytes {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+        out.push_str("__");
+        out
+    }
+
+    /// Returns `true` when either plain audit secrets or host-scoped secrets are registered.
+    #[inline]
+    pub(crate) fn has_any_egress_secrets(&self) -> bool {
+        !self.egress_audit_secrets.is_empty() || !self.scoped_secrets.is_empty()
+    }
+
     /// Parses `.env` content, grants each `KEY=VALUE` in this compartment's `CapabilityToken`,
     /// and automatically registers any sensitive credential (`*_SECRET*`, `*_TOKEN*`, `*_KEY*`,
     /// `*_PASSWORD*`, `*_PRIVATE*`) into the outbound Egress DLP guard (`egress_audit_secrets`).
@@ -441,12 +477,13 @@ impl SliceIsolate {
 
     #[inline]
     pub(crate) fn verify_egress_not_leaked(&self, payload: &str) -> Result<(), SandboxViolation> {
-        if self.egress_audit_secrets.is_empty() || payload.is_empty() {
+        if !self.has_any_egress_secrets() || payload.is_empty() {
             return Ok(());
         }
-        verify_egress_secrets_slice(
+        slice_sandbox::verify_egress_secrets_non_host(
             &self.compartment.tenant_id,
             &self.egress_audit_secrets,
+            &self.scoped_secrets,
             payload,
         )
     }

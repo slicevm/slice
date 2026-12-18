@@ -222,6 +222,9 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
     for sec in &exec_cfg.audit_secrets {
         isolate.add_egress_audit_secret(sec.clone());
     }
+    for sec in &exec_cfg.scoped_secrets {
+        isolate.add_scoped_secret(sec.clone());
+    }
 
     let artifacts_dir = exec_cfg.artifacts_dir;
 

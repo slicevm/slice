@@ -358,3 +358,240 @@ impl RollingEgressDlpScanner {
         Ok(())
     }
 }
+
+/// A credential that sandboxed code may send only to explicitly allowlisted hosts (`#333`).
+///
+/// - When `placeholder` is `Some(p)`, guest code holds `p` instead of `value`. On outbound
+///   requests to a host in `hosts` (after `allow_net` verification), the runtime substitutes
+///   `p -> value` in URL path/query and header values before any byte leaves the wire, and
+///   scrubs `value -> p` in response headers and bodies returned to the guest.
+/// - When `placeholder` is `None`, guest code holds `value` directly (e.g. for HMAC/SigV4/JWT
+///   signing) while DLP still blocks `value` to any host outside `hosts` and on console/non-host sinks.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScopedSecret {
+    /// The real secret value substituted on the wire for allowed hosts.
+    pub value: String,
+    /// Exact host names (or `host:port`) permitted to receive this secret.
+    pub hosts: Vec<String>,
+    /// Optional opaque placeholder exposed to guest code instead of `value`.
+    pub placeholder: Option<String>,
+}
+
+/// Pre-compiled representation of a [`ScopedSecret`] with canonicalized host set and
+/// pre-expanded multi-encoding DLP variants for single-pass Aho-Corasick scanning.
+#[derive(Debug, Clone)]
+pub struct CompiledScopedSecret {
+    pub value: String,
+    pub hosts: rustc_hash::FxHashSet<String>,
+    pub placeholder: Option<String>,
+    pub value_dlp_variants: Vec<String>,
+    pub placeholder_dlp_variants: Vec<String>,
+}
+
+impl CompiledScopedSecret {
+    /// Compiles a [`ScopedSecret`], returning `None` if `value` is empty.
+    /// Wildcard `"*"` entries in `hosts` are intentionally ignored so a scoped secret
+    /// can never be widened to arbitrary hosts.
+    pub fn from_scoped(secret: ScopedSecret) -> Option<Self> {
+        if secret.value.is_empty() {
+            return None;
+        }
+        let mut hosts = rustc_hash::FxHashSet::default();
+        for h in secret.hosts {
+            if let Some(canon) = crate::net::canonicalize_net_grant_entry(&h)
+                && canon != "*"
+            {
+                hosts.insert(canon);
+            }
+        }
+        let mut value_dlp_variants = Vec::with_capacity(14);
+        expand_egress_secret_variants(&secret.value, &mut value_dlp_variants);
+
+        let placeholder = secret.placeholder.filter(|p| !p.is_empty());
+        let mut placeholder_dlp_variants = Vec::new();
+        if let Some(ref p) = placeholder {
+            placeholder_dlp_variants.reserve(14);
+            expand_egress_secret_variants(p, &mut placeholder_dlp_variants);
+        }
+
+        Some(Self {
+            value: secret.value,
+            hosts,
+            placeholder,
+            value_dlp_variants,
+            placeholder_dlp_variants,
+        })
+    }
+
+    /// Returns `true` iff `(clean_host, port)` is explicitly permitted by this scoped secret.
+    #[inline]
+    pub fn allows_host(&self, clean_host: &str, port: u16) -> bool {
+        crate::net::check_net_host_grant(&self.hosts, clean_host, port, false).0
+    }
+}
+
+/// Removes all expanded DLP variants of `value` from `global_secrets` so that registering a
+/// [`ScopedSecret`] overrides any earlier env-name heuristic (`*_KEY`, `*_TOKEN`, etc.).
+pub fn remove_secret_variants(global_secrets: &mut Vec<String>, value: &str) {
+    if global_secrets.is_empty() || value.is_empty() {
+        return;
+    }
+    let mut variants = Vec::with_capacity(14);
+    expand_egress_secret_variants(value, &mut variants);
+    global_secrets.retain(|existing| !variants.iter().any(|v| v == existing));
+}
+
+/// Scans `candidates` against `global_secrets` plus all [`CompiledScopedSecret`] entries that
+/// are **not** permitted for `(clean_host, port)` in a single Aho-Corasick pass per candidate.
+///
+/// Zero-cost fast path when `scoped_secrets` is empty.
+pub fn verify_egress_secrets_for_host(
+    tenant_id: &str,
+    global_secrets: &[String],
+    scoped_secrets: &[CompiledScopedSecret],
+    clean_host: &str,
+    port: u16,
+    candidates: &[&str],
+) -> Result<(), SandboxViolation> {
+    if scoped_secrets.is_empty() {
+        if global_secrets.is_empty() {
+            return Ok(());
+        }
+        for &c in candidates {
+            verify_egress_secrets_slice(tenant_id, global_secrets, c)?;
+        }
+        return Ok(());
+    }
+
+    let mut blocked_len = global_secrets.len();
+    for s in scoped_secrets {
+        if !s.allows_host(clean_host, port) {
+            blocked_len += s.value_dlp_variants.len() + s.placeholder_dlp_variants.len();
+        }
+    }
+    if blocked_len == 0 {
+        return Ok(());
+    }
+
+    let mut blocked = Vec::with_capacity(blocked_len);
+    blocked.extend(global_secrets.iter().cloned());
+    for s in scoped_secrets {
+        if !s.allows_host(clean_host, port) {
+            blocked.extend(s.value_dlp_variants.iter().cloned());
+            blocked.extend(s.placeholder_dlp_variants.iter().cloned());
+        }
+    }
+
+    for &c in candidates {
+        verify_egress_secrets_slice(tenant_id, &blocked, c)?;
+    }
+    Ok(())
+}
+
+/// Scans `candidate` on a non-host-bound sink (stdout, stderr, return value, inbound HTTP
+/// response, artifacts, child process output) against `global_secrets` and all scoped secret
+/// real `value` variants (never blocking opaque placeholders so guest code may log them).
+#[inline]
+pub fn verify_egress_secrets_non_host(
+    tenant_id: &str,
+    global_secrets: &[String],
+    scoped_secrets: &[CompiledScopedSecret],
+    candidate: &str,
+) -> Result<(), SandboxViolation> {
+    if candidate.is_empty() {
+        return Ok(());
+    }
+    if !global_secrets.is_empty() {
+        verify_egress_secrets_slice(tenant_id, global_secrets, candidate)?;
+    }
+    if scoped_secrets.is_empty() {
+        return Ok(());
+    }
+    let total: usize = scoped_secrets
+        .iter()
+        .map(|s| s.value_dlp_variants.len())
+        .sum();
+    if total == 0 {
+        return Ok(());
+    }
+    let mut all_vals = Vec::with_capacity(total);
+    for s in scoped_secrets {
+        all_vals.extend(s.value_dlp_variants.iter().cloned());
+    }
+    verify_egress_secrets_slice(tenant_id, &all_vals, candidate)
+}
+
+/// Substitutes `placeholder -> value` in `input` for every [`CompiledScopedSecret`] whose
+/// host allowlist permits `(clean_host, port)`.
+pub fn substitute_scoped_placeholders_for_host<'a>(
+    scoped_secrets: &[CompiledScopedSecret],
+    clean_host: &str,
+    port: u16,
+    input: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    if scoped_secrets.is_empty() || input.is_empty() {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    let mut current: std::borrow::Cow<'a, str> = std::borrow::Cow::Borrowed(input);
+    for s in scoped_secrets {
+        let Some(ref placeholder) = s.placeholder else {
+            continue;
+        };
+        if s.allows_host(clean_host, port) && current.contains(placeholder.as_str()) {
+            current = std::borrow::Cow::Owned(current.replace(placeholder.as_str(), &s.value));
+        }
+    }
+    current
+}
+
+/// Scrubs occurrences of every placeholder-backed scoped secret's real `value` back to its
+/// `placeholder` in a string (e.g. response header values or final URL).
+pub fn scrub_scoped_secret_values_in_str<'a>(
+    scoped_secrets: &[CompiledScopedSecret],
+    input: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    if scoped_secrets.is_empty() || input.is_empty() {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    let mut current: std::borrow::Cow<'a, str> = std::borrow::Cow::Borrowed(input);
+    for s in scoped_secrets {
+        let Some(ref placeholder) = s.placeholder else {
+            continue;
+        };
+        if current.contains(s.value.as_str()) {
+            current = std::borrow::Cow::Owned(current.replace(s.value.as_str(), placeholder));
+        }
+    }
+    current
+}
+
+/// Scrubs occurrences of every placeholder-backed scoped secret's real `value` bytes back to
+/// its `placeholder` bytes in an arbitrary byte buffer (response body or WebSocket payload).
+pub fn scrub_scoped_secret_values_in_bytes(
+    scoped_secrets: &[CompiledScopedSecret],
+    data: &mut Vec<u8>,
+) {
+    if scoped_secrets.is_empty() || data.is_empty() {
+        return;
+    }
+    for s in scoped_secrets {
+        let Some(ref placeholder) = s.placeholder else {
+            continue;
+        };
+        let needle = s.value.as_bytes();
+        let repl = placeholder.as_bytes();
+        if needle.is_empty() || memchr::memmem::find(data, needle).is_none() {
+            continue;
+        }
+        let mut out = Vec::with_capacity(data.len());
+        let mut cursor = 0usize;
+        while let Some(rel) = memchr::memmem::find(&data[cursor..], needle) {
+            let idx = cursor + rel;
+            out.extend_from_slice(&data[cursor..idx]);
+            out.extend_from_slice(repl);
+            cursor = idx + needle.len();
+        }
+        out.extend_from_slice(&data[cursor..]);
+        *data = out;
+    }
+}

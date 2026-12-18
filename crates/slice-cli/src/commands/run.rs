@@ -85,6 +85,9 @@ fn execute_configured_cli_isolate<'a>(
     for sec in &exec_cfg.audit_secrets {
         isolate.add_egress_audit_secret(sec.clone());
     }
+    for sec in &exec_cfg.scoped_secrets {
+        isolate.add_scoped_secret(sec.clone());
+    }
     if prewarm_bundle {
         SliceIsolate::prewarm_boa_bundle_with_caps(bytecode, &caps);
         let snap = isolate.checkpoint();
@@ -660,6 +663,9 @@ pub(crate) fn cmd_run(args: &[String]) -> Result<()> {
                 isolate.set_deterministic_seed(reload_cfg.deterministic_seed);
                 for sec in &reload_cfg.audit_secrets {
                     isolate.add_egress_audit_secret(sec.clone());
+                }
+                for sec in &reload_cfg.scoped_secrets {
+                    isolate.add_scoped_secret(sec.clone());
                 }
                 let exec_res = isolate.execute_bytecode(&bytecode, None);
                 if let Some(ref artifacts_dir) = reload_cfg.artifacts_dir {

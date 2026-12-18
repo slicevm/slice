@@ -1873,3 +1873,105 @@ fn test_issue_334_allow_env_preserves_env_file_and_leaves_unset_undefined() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_issue_333_cli_secret_flags_and_slice_toml_resolution() {
+    let dir = std::env::temp_dir().join(format!("slice_issue_333_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let env_file = dir.join(".env");
+    std::fs::write(
+        &env_file,
+        "SLICE_333_API_KEY=sk-test-4f9a8b7c6d5e4f3a2b1c\nSLICE_333_OTHER_SECRET=ghp_other_secret_123456\n",
+    )
+    .unwrap();
+
+    // 1. `--secret=NAME@host` replaces env var with opaque placeholder and removes real value from plain audit_secrets.
+    let cfg = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &[
+            format!("--env-file={}", env_file.display()),
+            "--secret=SLICE_333_API_KEY@127.0.0.1:18081".to_string(),
+        ],
+        false,
+    )
+    .expect("secret config parses");
+    assert_eq!(cfg.scoped_secrets.len(), 1);
+    assert_eq!(cfg.scoped_secrets[0].value, "sk-test-4f9a8b7c6d5e4f3a2b1c");
+    assert_eq!(cfg.scoped_secrets[0].hosts, vec!["127.0.0.1:18081"]);
+    let ph = cfg.scoped_secrets[0]
+        .placeholder
+        .as_deref()
+        .expect("placeholder expected");
+    assert!(ph.starts_with("__slice_secret_"));
+    assert_eq!(
+        cfg.caps
+            .allowed_env_keys
+            .get("SLICE_333_API_KEY")
+            .map(String::as_str),
+        Some(ph)
+    );
+    assert!(
+        !cfg.audit_secrets
+            .iter()
+            .any(|s| s == "sk-test-4f9a8b7c6d5e4f3a2b1c"),
+        "scoped secret must not remain in plain audit_secrets"
+    );
+    assert!(
+        cfg.audit_secrets
+            .iter()
+            .any(|s| s == "ghp_other_secret_123456"),
+        "unrelated sensitive env var must remain in plain audit_secrets"
+    );
+
+    // 2. `--secret-plain=NAME@host` exposes real value in env and registers placeholder: None.
+    let cfg_plain = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &[
+            format!("--env-file={}", env_file.display()),
+            "--secret-plain=SLICE_333_API_KEY@api.openai.com,127.0.0.1:18081".to_string(),
+        ],
+        false,
+    )
+    .expect("secret-plain config parses");
+    assert_eq!(cfg_plain.scoped_secrets.len(), 1);
+    assert!(cfg_plain.scoped_secrets[0].placeholder.is_none());
+    assert_eq!(
+        cfg_plain.scoped_secrets[0].hosts,
+        vec!["api.openai.com", "127.0.0.1:18081"]
+    );
+    assert_eq!(
+        cfg_plain
+            .caps
+            .allowed_env_keys
+            .get("SLICE_333_API_KEY")
+            .map(String::as_str),
+        Some("sk-test-4f9a8b7c6d5e4f3a2b1c")
+    );
+
+    // 3. `slice.toml` `secrets = { ... }` resolves via `--env-file`.
+    let manifest_path = dir.join("slice.toml");
+    std::fs::write(
+        &manifest_path,
+        "secrets = { SLICE_333_API_KEY = [\"api.openai.com\"] }\n",
+    )
+    .unwrap();
+    let cfg_toml = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &[
+            format!("--config={}", manifest_path.display()),
+            format!("--env-file={}", env_file.display()),
+        ],
+        false,
+    )
+    .expect("slice.toml secrets parses");
+    assert_eq!(cfg_toml.scoped_secrets.len(), 1);
+    assert_eq!(cfg_toml.scoped_secrets[0].hosts, vec!["api.openai.com"]);
+    assert!(cfg_toml.scoped_secrets[0].placeholder.is_some());
+
+    // 4. Invalid `--secret` syntax fails closed.
+    let bad = crate::config::ResolvedExecutionConfig::from_cli_args_with_ambient_cwd(
+        &["--secret=NO_AT_SIGN".to_string()],
+        false,
+    );
+    assert!(bad.is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

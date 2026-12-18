@@ -3,7 +3,8 @@
 use super::OutboundUrlParts;
 use crate::bindings::helpers::{active_tenant_id_or_default, record_boa_violation_once};
 use crate::boa_realm::{
-    BOA_ALLOW_PRIVATE_NETS, BOA_EGRESS_SECRETS, BOA_NET_HOSTS, record_boa_ocap_denial,
+    BOA_ALLOW_PRIVATE_NETS, BOA_EGRESS_SECRETS, BOA_NET_HOSTS, BOA_SCOPED_SECRETS,
+    record_boa_ocap_denial,
 };
 use crate::state_and_kv::verify_egress_secrets_slice;
 use slice_sandbox::{
@@ -41,9 +42,16 @@ pub(crate) fn parse_outbound_http_url(raw_url: &str) -> Option<OutboundUrlParts>
     })
 }
 
-/// Checks Ring 4 Outbound Egress Secret DLP on URL, outbound headers, and body bytes.
-/// Runs before in-memory mocks/cassettes so DLP enforcement is never bypassed by `Slice.mockFetch`.
-pub(crate) fn check_boa_outbound_fetch_dlp(
+/// Checks Ring 4 Outbound Egress Secret DLP on URL, outbound headers, and body bytes for a
+/// specific target host `(parts.hostname, parts.port)` (`#333`).
+///
+/// - Plain audit secrets (`BOA_EGRESS_SECRETS`) are blocked to all hosts.
+/// - Host-scoped secrets (`BOA_SCOPED_SECRETS`) are allowed to their configured hosts and blocked
+///   (both real value in all DLP encodings and opaque placeholder) to all other hosts.
+/// - Zero-cost fast path when `BOA_SCOPED_SECRETS` is empty.
+/// - Runs before in-memory mocks/cassettes so DLP enforcement is never bypassed by `Slice.mockFetch`.
+pub(crate) fn check_boa_outbound_fetch_dlp_for_host(
+    parts: &OutboundUrlParts,
     raw_url: &str,
     headers_json: &str,
     body: &[u8],
@@ -51,22 +59,48 @@ pub(crate) fn check_boa_outbound_fetch_dlp(
     let tenant_id = active_tenant_id_or_default();
     let dlp_err = BOA_EGRESS_SECRETS.with(|sec_cell| {
         let secrets = sec_cell.borrow();
-        if secrets.is_empty() {
-            return None;
-        }
-        let body_lossy = String::from_utf8_lossy(body);
-        verify_egress_secrets_slice(&tenant_id, &secrets, raw_url)
-            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, headers_json))
-            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &body_lossy))
-            .and_then(|()| {
-                if !body.is_empty() && !body.is_ascii() {
-                    let b64 = crate::intrinsics::base64_encode(body, false);
-                    verify_egress_secrets_slice(&tenant_id, &secrets, &b64)
+        BOA_SCOPED_SECRETS.with(|scoped_cell| {
+            let scoped = scoped_cell.borrow();
+            if secrets.is_empty() && scoped.is_empty() {
+                return None;
+            }
+            let body_lossy = String::from_utf8_lossy(body);
+            let b64_opt = if !body.is_empty() && !body.is_ascii() {
+                Some(crate::intrinsics::base64_encode(body, false))
+            } else {
+                None
+            };
+            if scoped.is_empty() {
+                verify_egress_secrets_slice(&tenant_id, &secrets, raw_url)
+                    .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, headers_json))
+                    .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &body_lossy))
+                    .and_then(|()| {
+                        if let Some(ref b64) = b64_opt {
+                            verify_egress_secrets_slice(&tenant_id, &secrets, b64)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .err()
+            } else {
+                let mut candidates: [&str; 4] = [raw_url, headers_json, &body_lossy, ""];
+                let count = if let Some(ref b64) = b64_opt {
+                    candidates[3] = b64.as_str();
+                    4
                 } else {
-                    Ok(())
-                }
-            })
-            .err()
+                    3
+                };
+                slice_sandbox::verify_egress_secrets_for_host(
+                    &tenant_id,
+                    &secrets,
+                    &scoped,
+                    &parts.hostname,
+                    parts.port,
+                    &candidates[..count],
+                )
+                .err()
+            }
+        })
     });
 
     if let Some(violation) = dlp_err {
@@ -125,7 +159,7 @@ pub(crate) fn check_boa_outbound_fetch_ocap_and_dlp(
     body: &[u8],
 ) -> Result<bool, String> {
     let explicit_host_grant = check_boa_outbound_fetch_ocap(parts)?;
-    check_boa_outbound_fetch_dlp(raw_url, headers_json, body)?;
+    check_boa_outbound_fetch_dlp_for_host(parts, raw_url, headers_json, body)?;
     Ok(explicit_host_grant)
 }
 

@@ -151,3 +151,88 @@ pub(crate) fn apply_dotenv_file_to_caps_and_dlp(
 ) -> Result<usize> {
     apply_dotenv_file_with_precedence(dotenv_path, caps, audit_secrets, false)
 }
+
+/// Parses a `--secret=NAME@host[,host...]` or `--secret-plain=NAME@host[,host...]` specification.
+pub(crate) fn parse_scoped_secret_cli_spec(
+    spec: &str,
+    flag_name: &str,
+) -> Result<(String, Vec<String>)> {
+    let Some((raw_name, raw_hosts)) = spec.split_once('@') else {
+        anyhow::bail!(
+            "Invalid {} spec {:?}: expected NAME@host[,host...]",
+            flag_name,
+            spec
+        );
+    };
+    let name = raw_name.trim();
+    if name.is_empty() {
+        anyhow::bail!(
+            "Invalid {} spec {:?}: secret env var name cannot be empty",
+            flag_name,
+            spec
+        );
+    }
+    let hosts: Vec<String> = raw_hosts
+        .split(',')
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    if hosts.is_empty() {
+        anyhow::bail!(
+            "Invalid {} spec {:?}: at least one allowed host is required after '@'",
+            flag_name,
+            spec
+        );
+    }
+    Ok((name.to_string(), hosts))
+}
+
+/// Resolves host-scoped secret bindings (`--secret`, `--secret-plain`, and `slice.toml` `secrets`)
+/// from process environment or `--env-file` (`caps.allowed_env_keys`), removes their real values
+/// from plain `audit_secrets` so env-name heuristics never override scoping, and exposes either
+/// an opaque per-run placeholder or the plaintext value in `caps.allowed_env_keys` (`#333`).
+pub(crate) fn resolve_scoped_secrets(
+    specs: &[(String, Vec<String>, bool)],
+    caps: &mut CapabilityToken,
+    audit_secrets: &mut Vec<String>,
+    scoped_secrets: &mut Vec<slice_sandbox::ScopedSecret>,
+) -> Result<()> {
+    for (name, hosts, use_placeholder) in specs {
+        let value = std::env::var(name)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                caps.allowed_env_keys
+                    .get(name)
+                    .filter(|v| !v.is_empty())
+                    .cloned()
+            })
+            .with_context(|| {
+                format!(
+                    "Scoped secret '{}' is not set in --env-file or process environment",
+                    name
+                )
+            })?;
+
+        audit_secrets.retain(|s| s != &value);
+        if *use_placeholder {
+            let placeholder = slice_engine::SliceIsolate::generate_scoped_secret_placeholder();
+            caps.allowed_env_keys
+                .insert(name.clone(), placeholder.clone());
+            scoped_secrets.push(slice_sandbox::ScopedSecret {
+                value,
+                hosts: hosts.clone(),
+                placeholder: Some(placeholder),
+            });
+        } else {
+            caps.allowed_env_keys.insert(name.clone(), value.clone());
+            scoped_secrets.push(slice_sandbox::ScopedSecret {
+                value,
+                hosts: hosts.clone(),
+                placeholder: None,
+            });
+        }
+    }
+    Ok(())
+}

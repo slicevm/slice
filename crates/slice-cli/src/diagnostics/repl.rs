@@ -15,6 +15,9 @@ fn spawn_repl_isolate(exec_cfg: &ResolvedExecutionConfig) -> SliceIsolate {
     for sec in &exec_cfg.audit_secrets {
         isolate.add_egress_audit_secret(sec.clone());
     }
+    for sec in &exec_cfg.scoped_secrets {
+        isolate.add_scoped_secret(sec.clone());
+    }
     isolate
 }
 

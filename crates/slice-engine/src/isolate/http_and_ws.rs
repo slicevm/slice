@@ -424,7 +424,7 @@ impl SliceIsolate {
         unwind_guard.disarm();
         finish_res?;
 
-        if !self.egress_audit_secrets.is_empty() {
+        if self.has_any_egress_secrets() {
             for line in &self.stdout[prev_stdout_len..] {
                 self.verify_egress_not_leaked(line)?;
             }
@@ -504,7 +504,7 @@ impl SliceIsolate {
         unwind_guard.disarm();
         finish_res?;
 
-        if !self.egress_audit_secrets.is_empty() {
+        if self.has_any_egress_secrets() {
             for line in &self.stdout[prev_stdout_len..] {
                 self.verify_egress_not_leaked(line)?;
             }

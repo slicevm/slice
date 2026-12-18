@@ -217,6 +217,9 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     pub(crate) static BOA_EGRESS_SECRETS: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static BOA_SCOPED_SECRETS: std::cell::RefCell<
+        Vec<slice_sandbox::CompiledScopedSecret>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static BOA_ENV_MAP: std::cell::RefCell<FxHashMap<String, String>> =
         std::cell::RefCell::new(FxHashMap::default());
     pub(crate) static BOA_EXEC_BINS: std::cell::RefCell<Vec<String>> =

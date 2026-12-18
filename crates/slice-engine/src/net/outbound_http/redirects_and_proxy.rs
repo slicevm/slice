@@ -6,7 +6,7 @@ use super::ocap_and_ssrf::{
     check_boa_outbound_fetch_ocap_and_dlp, parse_outbound_http_url,
     resolve_and_verify_ssrf_socket_addrs,
 };
-use crate::boa_realm::BOA_ENV_MAP;
+use crate::boa_realm::{BOA_ENV_MAP, BOA_SCOPED_SECRETS};
 use serde::Serialize;
 
 const MAX_REDIRECT_HOPS: usize = 5;
@@ -54,7 +54,26 @@ struct WireFetchResponse {
 }
 
 impl WireFetchResponse {
-    fn from_raw(resp: RawHttpResponse, final_url: String, redirected: bool) -> Self {
+    fn from_raw(mut resp: RawHttpResponse, mut final_url: String, redirected: bool) -> Self {
+        BOA_SCOPED_SECRETS.with(|scoped_cell| {
+            let scoped = scoped_cell.borrow();
+            if scoped.is_empty() {
+                return;
+            }
+            for (_, v) in &mut resp.headers {
+                if let std::borrow::Cow::Owned(scrubbed) =
+                    slice_sandbox::scrub_scoped_secret_values_in_str(&scoped, v)
+                {
+                    *v = scrubbed;
+                }
+            }
+            slice_sandbox::scrub_scoped_secret_values_in_bytes(&scoped, &mut resp.body);
+            if let std::borrow::Cow::Owned(scrubbed_url) =
+                slice_sandbox::scrub_scoped_secret_values_in_str(&scoped, &final_url)
+            {
+                final_url = scrubbed_url;
+            }
+        });
         match String::from_utf8(resp.body) {
             Ok(utf8_body) => Self {
                 status: resp.status,
@@ -166,6 +185,55 @@ pub(crate) fn execute_outbound_fetch_with_redirects(
             &headers_json,
             &current_body,
         )?;
+        // Substitute host-scoped secret placeholders -> real values for this hop only, after
+        // `allow_net` + DLP pass and before bytes leave the wire (`#333`). Never mutates
+        // `current_headers`, `current_url`, or `current_body`, so redirects cannot carry
+        // substituted values to a non-allowed host and request bodies remain untouched.
+        let (wire_path_and_query, wire_headers_owned): (
+            std::borrow::Cow<'_, str>,
+            Option<Vec<(String, String)>>,
+        ) = BOA_SCOPED_SECRETS.with(|scoped_cell| {
+            let scoped = scoped_cell.borrow();
+            if scoped.is_empty() {
+                return (
+                    std::borrow::Cow::Borrowed(parts.path_and_query.as_str()),
+                    None,
+                );
+            }
+            let pq = slice_sandbox::substitute_scoped_placeholders_for_host(
+                &scoped,
+                &parts.hostname,
+                parts.port,
+                &parts.path_and_query,
+            )
+            .into_owned();
+            let mut any_hdr_changed = false;
+            let mut hdrs = Vec::with_capacity(current_headers.len());
+            for (k, v) in &current_headers {
+                match slice_sandbox::substitute_scoped_placeholders_for_host(
+                    &scoped,
+                    &parts.hostname,
+                    parts.port,
+                    v,
+                ) {
+                    std::borrow::Cow::Owned(replaced) => {
+                        any_hdr_changed = true;
+                        hdrs.push((k.clone(), replaced));
+                    }
+                    std::borrow::Cow::Borrowed(_) => {
+                        hdrs.push((k.clone(), v.clone()));
+                    }
+                }
+            }
+            (
+                std::borrow::Cow::Owned(pq),
+                if any_hdr_changed { Some(hdrs) } else { None },
+            )
+        });
+        let wire_headers: &[(String, String)] = wire_headers_owned
+            .as_deref()
+            .unwrap_or(current_headers.as_slice());
+
         let resp = if let Some(proxy_url) =
             resolve_active_proxy_url(parts.is_https, &parts.hostname)
         {
@@ -181,17 +249,17 @@ pub(crate) fn execute_outbound_fetch_with_redirects(
             if parts.is_https {
                 execute_single_http11_hop(
                     &parts,
-                    &parts.path_and_query,
+                    &wire_path_and_query,
                     OutboundHopDialPlan::HttpsConnectProxy {
                         proxy_parts: &p_parts,
                         proxy_addrs: &proxy_addrs,
                     },
                     &current_method,
-                    &current_headers,
+                    wire_headers,
                     &current_body,
                 )?
             } else {
-                let abs_target = format!("http://{}{}", parts.host_header, parts.path_and_query);
+                let abs_target = format!("http://{}{}", parts.host_header, wire_path_and_query);
                 execute_single_http11_hop(
                     &parts,
                     &abs_target,
@@ -200,7 +268,7 @@ pub(crate) fn execute_outbound_fetch_with_redirects(
                         proxy_addrs: &proxy_addrs,
                     },
                     &current_method,
-                    &current_headers,
+                    wire_headers,
                     &current_body,
                 )?
             }
@@ -208,12 +276,12 @@ pub(crate) fn execute_outbound_fetch_with_redirects(
             let verified_addrs = resolve_and_verify_ssrf_socket_addrs(&parts, explicit_host_grant)?;
             execute_single_http11_hop(
                 &parts,
-                &parts.path_and_query,
+                &wire_path_and_query,
                 OutboundHopDialPlan::Direct {
                     verified_addrs: &verified_addrs,
                 },
                 &current_method,
-                &current_headers,
+                wire_headers,
                 &current_body,
             )?
         };

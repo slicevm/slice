@@ -486,9 +486,12 @@ fn preflight_outbound_fetch(
     };
 
     // 1. Ring 4 Egress DLP always runs first, even for in-memory mocks/cassettes.
-    if let Err(err_msg) =
-        crate::outbound_http::check_boa_outbound_fetch_dlp(&url, &headers_json, &body)
-    {
+    if let Err(err_msg) = crate::outbound_http::check_boa_outbound_fetch_dlp_for_host(
+        &parts,
+        &url,
+        &headers_json,
+        &body,
+    ) {
         let err_json = serde_json::json!({ "__error": err_msg }).to_string();
         return Ok(OutboundFetchPreflight::ImmediateJson(err_json));
     }

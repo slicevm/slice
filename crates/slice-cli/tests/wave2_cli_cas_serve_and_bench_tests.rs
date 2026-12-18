@@ -93,7 +93,7 @@ export default {
     let srv_handle = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let caps = CapabilityToken::pure_compute();
-        let mut iso = spawn_worker_isolate(1, None, &caps, &[], 5_000_000, 16 * 1024 * 1024);
+        let mut iso = spawn_worker_isolate(1, None, &caps, &[], &[], 5_000_000, 16 * 1024 * 1024);
         let mut rbuf = vec![0u8; 16384];
         let mut wbuf = Vec::with_capacity(4096);
         serve_connection_with_isolate(
@@ -139,7 +139,7 @@ export default {
     let default_bc = compile_source_to_bytecode("console.log('unused');");
     let srv_handle2 = std::thread::spawn(move || {
         let caps = CapabilityToken::pure_compute();
-        let mut iso = spawn_worker_isolate(10, None, &caps, &[], 5_000_000, 16 * 1024 * 1024);
+        let mut iso = spawn_worker_isolate(10, None, &caps, &[], &[], 5_000_000, 16 * 1024 * 1024);
         let mut rbuf = vec![0u8; 16384];
         let mut wbuf = Vec::with_capacity(4096);
         for _ in 0..2 {

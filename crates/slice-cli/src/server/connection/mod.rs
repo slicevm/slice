@@ -29,6 +29,7 @@ pub(crate) fn spawn_worker_isolate(
     deterministic_seed: Option<u64>,
     caps: &CapabilityToken,
     audit_secrets: &[String],
+    scoped_secrets: &[slice_sandbox::ScopedSecret],
     fuel_limit: u64,
     mem_limit: usize,
 ) -> SliceIsolate {
@@ -41,7 +42,10 @@ pub(crate) fn spawn_worker_isolate(
     );
     isolate.set_deterministic_seed(deterministic_seed);
     for (k, v) in &caps.allowed_env_keys {
-        if slice_sandbox::is_auto_dlp_env_entry(k, v) {
+        let is_scoped = scoped_secrets
+            .iter()
+            .any(|s| s.value == *v || s.placeholder.as_deref() == Some(v.as_str()));
+        if !is_scoped && slice_sandbox::is_auto_dlp_env_entry(k, v) {
             isolate.add_egress_audit_secret(v.clone());
         }
     }
@@ -50,6 +54,9 @@ pub(crate) fn spawn_worker_isolate(
         if !sec.is_empty() {
             isolate.add_egress_audit_secret(sec.clone());
         }
+    }
+    for sec in scoped_secrets {
+        isolate.add_scoped_secret(sec.clone());
     }
     isolate
 }
@@ -111,6 +118,7 @@ pub(crate) fn serve_connection_keep_alive_with_tls_and_secrets(
         deterministic_seed,
         caps,
         audit_secrets,
+        &[],
         fuel_limit,
         mem_limit,
     );

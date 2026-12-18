@@ -19,7 +19,7 @@ pub(crate) use self::server_outbox::{
 };
 
 use crate::bindings::helpers::{active_tenant_id_or_default, record_boa_violation_once};
-use crate::boa_realm::{BOA_DET_STATE, BOA_EGRESS_SECRETS, BOA_KV_MEM_BUDGET};
+use crate::boa_realm::{BOA_DET_STATE, BOA_EGRESS_SECRETS, BOA_KV_MEM_BUDGET, BOA_SCOPED_SECRETS};
 use crate::intrinsics::{base64_encode, fill_random_bytes};
 use crate::state_and_kv::verify_egress_secrets_slice;
 use serde::Serialize;
@@ -136,16 +136,50 @@ pub(super) fn adjust_ws_buffered_budget(
 pub(super) fn verify_ws_outbound_dlp(url: &str, payload_bytes: &[u8]) -> Result<(), String> {
     let dlp_err = BOA_EGRESS_SECRETS.with(|sec_cell| {
         let secrets = sec_cell.borrow();
-        if secrets.is_empty() {
-            return None;
-        }
-        let tenant_id = active_tenant_id_or_default();
-        let payload_str = String::from_utf8_lossy(payload_bytes);
-        let payload_b64 = base64_encode(payload_bytes, false);
-        verify_egress_secrets_slice(&tenant_id, &secrets, url)
-            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &payload_str))
-            .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &payload_b64))
-            .err()
+        BOA_SCOPED_SECRETS.with(|scoped_cell| {
+            let scoped = scoped_cell.borrow();
+            if secrets.is_empty() && scoped.is_empty() {
+                return None;
+            }
+            let tenant_id = active_tenant_id_or_default();
+            let payload_str = String::from_utf8_lossy(payload_bytes);
+            let payload_b64 = base64_encode(payload_bytes, false);
+            if scoped.is_empty() {
+                verify_egress_secrets_slice(&tenant_id, &secrets, url)
+                    .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &payload_str))
+                    .and_then(|()| verify_egress_secrets_slice(&tenant_id, &secrets, &payload_b64))
+                    .err()
+            } else if let Some(parts) = normalize_ws_url_to_http(url)
+                .as_deref()
+                .and_then(crate::outbound_http::parse_outbound_http_url)
+            {
+                slice_sandbox::verify_egress_secrets_for_host(
+                    &tenant_id,
+                    &secrets,
+                    &scoped,
+                    &parts.hostname,
+                    parts.port,
+                    &[url, &payload_str, &payload_b64],
+                )
+                .err()
+            } else {
+                slice_sandbox::verify_egress_secrets_non_host(
+                    &tenant_id,
+                    &secrets,
+                    &scoped,
+                    &payload_str,
+                )
+                .and_then(|()| {
+                    slice_sandbox::verify_egress_secrets_non_host(
+                        &tenant_id,
+                        &secrets,
+                        &scoped,
+                        &payload_b64,
+                    )
+                })
+                .err()
+            }
+        })
     });
     if let Some(violation) = dlp_err {
         let msg = violation.to_string();
