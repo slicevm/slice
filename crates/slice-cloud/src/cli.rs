@@ -315,8 +315,12 @@ pub fn print_cloud_help() {
     println!(
         "  whoami                                    Show active account, plan, profile, and limits"
     );
+    println!("  plan [name] [--prune]                     Preview changes without applying them");
     println!(
         "  deploy [name] [--dry-run] [--yes]         Bundle, verify, and publish functions/MCP servers"
+    );
+    println!(
+        "  secrets <list|set|delete>                 Manage encrypted host-scoped cloud secrets"
     );
     println!("  fn <list|show|versions|rollback|invoke|runs|schema>");
     println!(
@@ -360,7 +364,8 @@ pub fn print_cloud_help() {
 
 fn print_subcommand_help(cmd: &str) -> Result<(), CloudError> {
     match cmd {
-        "signup" | "login" | "logout" | "whoami" | "deploy" | "fn" | "mcp" | "keys" => {
+        "signup" | "login" | "logout" | "whoami" | "plan" | "deploy" | "fn" | "mcp" | "keys"
+        | "secrets" => {
             println!("Usage: slice cloud {} [options]", cmd);
             println!();
             print_cloud_help();
@@ -428,10 +433,12 @@ pub fn main(args: &[String]) -> i32 {
         "login" => crate::auth::cmd_login_or_signup(&rest[1..], &flags, &mode, false),
         "logout" => crate::auth::cmd_logout(&rest[1..], &flags, &mode),
         "whoami" => crate::auth::cmd_whoami(&rest[1..], &flags, &mode),
+        "plan" => crate::deploy::cmd_plan(&rest[1..], &flags, &mode),
         "deploy" => crate::deploy::cmd_deploy(&rest[1..], &flags, &mode),
         "fn" => crate::deploy::cmd_fn(&rest[1..], &flags, &mode),
         "mcp" => crate::mcp::cmd_mcp(&rest[1..], &flags, &mode),
         "keys" => crate::keys::cmd_keys(&rest[1..], &flags, &mode),
+        "secrets" => crate::secrets::cmd_secrets(&rest[1..], &flags, &mode),
         other => Err(CloudError::usage(format!(
             "unknown slice cloud subcommand '{}'; run 'slice cloud help' for available commands",
             other

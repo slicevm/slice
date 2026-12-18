@@ -73,14 +73,33 @@ pub fn verify_function_bundle_locally(
     Ok((bundled, digest_str, schema))
 }
 
+/// Entrypoint for `slice cloud plan [name] [--prune] [--manifest path] [--json]`.
+pub fn cmd_plan(
+    args: &[String],
+    global: &GlobalCloudFlags,
+    mode: &OutputMode,
+) -> Result<(), CloudError> {
+    cmd_deploy_impl(args, global, mode, true, true)
+}
+
 /// Entrypoint for `slice cloud deploy [name] [--dry-run] [--prune] [--manifest path] [--yes] [--json]`.
 pub fn cmd_deploy(
     args: &[String],
     global: &GlobalCloudFlags,
     mode: &OutputMode,
 ) -> Result<(), CloudError> {
+    cmd_deploy_impl(args, global, mode, false, false)
+}
+
+fn cmd_deploy_impl(
+    args: &[String],
+    global: &GlobalCloudFlags,
+    mode: &OutputMode,
+    default_dry_run: bool,
+    force_plan: bool,
+) -> Result<(), CloudError> {
     let mut only_fn: Option<String> = None;
-    let mut dry_run = false;
+    let mut dry_run = default_dry_run;
     let mut prune = false;
     let mut manifest_path = PathBuf::from("slice.toml");
 
@@ -111,7 +130,8 @@ pub fn cmd_deploy(
     let manifest = CloudManifest::from_file(&manifest_path)?;
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
 
-    let use_plan_apply = only_fn.is_none() && (!manifest.mcp_servers.is_empty() || prune);
+    let use_plan_apply =
+        force_plan || (only_fn.is_none() && (!manifest.mcp_servers.is_empty() || prune));
 
     let targets: Vec<(String, CloudFunctionConfig)> = match &only_fn {
         Some(name) => {
@@ -170,9 +190,21 @@ pub fn cmd_deploy(
         }
     }
 
+    let secret_warnings = collect_secret_plan_warnings_and_sync_metadata(
+        &client, &store, &mut auth, &manifest, dry_run, mode,
+    )?;
+
     if use_plan_apply {
         return run_declarative_plan_apply(
-            &client, &store, &mut auth, &manifest, &prepared, dry_run, prune, mode,
+            &client,
+            &store,
+            &mut auth,
+            &manifest,
+            &prepared,
+            dry_run,
+            prune,
+            &secret_warnings,
+            mode,
         );
     }
 
@@ -329,10 +361,13 @@ pub fn cmd_deploy(
     }
 
     if mode.json {
-        mode.write_json(&json!({
-            "dryRun": dry_run,
-            "functions": deployed_reports,
-        }))?;
+        let mut out = serde_json::Map::new();
+        out.insert("dryRun".to_string(), json!(dry_run));
+        out.insert("functions".to_string(), json!(deployed_reports));
+        if !secret_warnings.is_empty() {
+            out.insert("warnings".to_string(), json!(secret_warnings));
+        }
+        mode.write_json(&Value::Object(out))?;
     }
     Ok(())
 }
@@ -568,6 +603,142 @@ fn short_digest(digest_str: &str) -> String {
     }
 }
 
+fn host_allowed_by_allow_net(allow_net: Option<&Vec<String>>, host: &str) -> bool {
+    let Some(list) = allow_net else {
+        return false;
+    };
+    let mut caps = slice_sandbox::CapabilityToken::pure_compute();
+    for entry in list {
+        caps.insert_net_host(entry);
+    }
+    let Some(canon_host) = slice_sandbox::canonicalize_net_grant_entry(host) else {
+        return false;
+    };
+    if caps.allowed_net_hosts.contains(&canon_host) || caps.allowed_net_hosts.contains("*") {
+        return true;
+    }
+    if let Some((h, p_str)) = canon_host.rsplit_once(':')
+        && let Ok(port) = p_str.parse::<u16>()
+    {
+        let (explicit, wild) =
+            slice_sandbox::check_net_host_grant(&caps.allowed_net_hosts, h, port, false);
+        return explicit || wild;
+    }
+    let (explicit, wild) =
+        slice_sandbox::check_net_host_grant(&caps.allowed_net_hosts, &canon_host, 443, false);
+    explicit || wild
+}
+
+fn collect_secret_plan_warnings_and_sync_metadata(
+    client: &CloudHttpClient,
+    store: &crate::credentials::CredentialStore,
+    auth: &mut crate::credentials::ResolvedAuth,
+    manifest: &CloudManifest,
+    dry_run: bool,
+    mode: &OutputMode,
+) -> Result<Vec<String>, CloudError> {
+    let any_fn_secrets = manifest
+        .functions
+        .values()
+        .any(|f| f.secrets.as_ref().is_some_and(|s| !s.is_empty()));
+    if !any_fn_secrets && manifest.secrets.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Fetch existing account secrets metadata (never values). If the endpoint returns 403/404
+    // (e.g. feature flag off or older mock server), continue so the service returns its own
+    // authoritative error on plan/deploy.
+    let mut remote_secrets: std::collections::BTreeMap<String, (Vec<String>, String)> =
+        std::collections::BTreeMap::new();
+    let mut remote_list_loaded = false;
+    if let Ok(resp) =
+        send_authenticated(client, store, auth, &HttpRequest::get("/v1/manage/secrets"))
+        && let Ok(val) = resp.json::<Value>()
+        && let Some(arr) = val["secrets"].as_array()
+    {
+        remote_list_loaded = true;
+        for item in arr {
+            if let Some(name) = item["name"].as_str() {
+                let hosts: Vec<String> = item["hosts"]
+                    .as_array()
+                    .map(|h| {
+                        h.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToString::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let smode = item["mode"].as_str().unwrap_or("egress").to_string();
+                remote_secrets.insert(name.to_string(), (hosts, smode));
+            }
+        }
+    }
+
+    let mut warnings = Vec::new();
+
+    // Check `[cloud.secrets.NAME]` declarations (metadata only; never asks for or stores values).
+    for (sname, scfg) in &manifest.secrets {
+        if remote_list_loaded && !remote_secrets.contains_key(sname) {
+            warnings.push(format!(
+                "secret '{}' declared in [cloud.secrets.{}] does not exist in your account; run 'slice cloud secrets set {}' first",
+                sname, sname, sname
+            ));
+        } else if !dry_run
+            && remote_list_loaded
+            && let Some((cur_hosts, cur_mode)) = remote_secrets.get(sname)
+        {
+            let hosts_changed = scfg.hosts.as_ref().is_some_and(|h| h != cur_hosts);
+            let mode_changed = scfg.mode.as_ref().is_some_and(|m| m != cur_mode);
+            if hosts_changed || mode_changed {
+                let mut body = serde_json::Map::new();
+                if let Some(h) = &scfg.hosts {
+                    body.insert("hosts".to_string(), json!(h));
+                }
+                if let Some(m) = &scfg.mode {
+                    body.insert("mode".to_string(), json!(m));
+                }
+                let req = HttpRequest::post_json(
+                    format!("/v1/manage/secrets/{}", sname),
+                    &Value::Object(body),
+                )?
+                .with_idempotency_key(CloudHttpClient::generate_idempotency_key());
+                let _ = send_authenticated(client, store, auth, &req)?;
+            }
+        }
+    }
+
+    // Warn when any bound secret's host is missing from the function's `allow_net`.
+    for (fn_name, fcfg) in &manifest.functions {
+        let Some(bound) = &fcfg.secrets else {
+            continue;
+        };
+        for sname in bound {
+            let hosts_opt = manifest
+                .secrets
+                .get(sname)
+                .and_then(|s| s.hosts.as_ref())
+                .or_else(|| remote_secrets.get(sname).map(|(h, _)| h));
+            if let Some(hosts) = hosts_opt {
+                for host in hosts {
+                    if !host_allowed_by_allow_net(fcfg.allow_net.as_ref(), host) {
+                        warnings.push(format!(
+                            "{} is sent to {}, which is not in allow_net (function '{}')",
+                            sname, host, fn_name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if !mode.json {
+        for w in &warnings {
+            eprintln!("warning: {}", w);
+        }
+    }
+    Ok(warnings)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_declarative_plan_apply(
     client: &CloudHttpClient,
@@ -577,6 +748,7 @@ fn run_declarative_plan_apply(
     prepared: &[(String, CloudFunctionConfig, String, String, Option<Value>)],
     dry_run: bool,
     prune: bool,
+    secret_warnings: &[String],
     mode: &OutputMode,
 ) -> Result<(), CloudError> {
     let mut digests = std::collections::BTreeMap::new();
@@ -627,11 +799,14 @@ fn run_declarative_plan_apply(
 
     if dry_run || !has_mutations {
         if mode.json {
-            mode.write_json(&json!({
-                "dryRun": dry_run,
-                "applied": false,
-                "plan": plan,
-            }))?;
+            let mut out = serde_json::Map::new();
+            out.insert("dryRun".to_string(), json!(dry_run));
+            out.insert("applied".to_string(), json!(false));
+            out.insert("plan".to_string(), plan);
+            if !secret_warnings.is_empty() {
+                out.insert("warnings".to_string(), json!(secret_warnings));
+            }
+            mode.write_json(&Value::Object(out))?;
         }
         return Ok(());
     }
@@ -684,12 +859,15 @@ fn run_declarative_plan_apply(
     let applied: Value = apply_resp.json()?;
 
     if mode.json {
-        mode.write_json(&json!({
-            "dryRun": false,
-            "applied": true,
-            "plan": plan,
-            "result": applied,
-        }))?;
+        let mut out = serde_json::Map::new();
+        out.insert("dryRun".to_string(), json!(false));
+        out.insert("applied".to_string(), json!(true));
+        out.insert("plan".to_string(), plan);
+        out.insert("result".to_string(), applied);
+        if !secret_warnings.is_empty() {
+            out.insert("warnings".to_string(), json!(secret_warnings));
+        }
+        mode.write_json(&Value::Object(out))?;
     } else {
         println!("Deploy plan applied successfully.");
     }
