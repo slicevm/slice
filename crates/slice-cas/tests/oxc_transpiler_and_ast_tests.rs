@@ -630,3 +630,32 @@ return JSON.stringify({ r, hasJoin: typeof mod.join === "function" });
         "rewrite_cjs_require must not corrupt unparseable input via plain-text replace"
     );
 }
+
+#[test]
+fn test_issue_329_export_named_as_default_wraps_fetch_handler_envelope() {
+    // esbuild / Rollup / Vite lower `export default` into `export { host as default };`
+    let esbuild_bundle = r#"
+var host = {
+  async fetch(_req) {
+    return new Response("OK_NAMED_AS_DEFAULT");
+  },
+};
+export { host as default };
+"#;
+    let lowered = crate::lower_unbundled_esm(esbuild_bundle);
+    assert!(
+        lowered.contains("//__SLICE_RC:") && lowered.contains("__slice_dispatch_fetch(__h)"),
+        "export {{ host as default }} must be wrapped in __SLICE_RC fetch handler envelope, got:\n{lowered}"
+    );
+
+    // Re-exporting default from another module must also trigger the default-export envelope.
+    let reexport_default = r#"
+export { host as default } from "./runtime.ts";
+"#;
+    let lowered_reexp = crate::lower_unbundled_esm(reexport_default);
+    assert!(
+        lowered_reexp.contains("//__SLICE_RC:")
+            && lowered_reexp.contains("__slice_dispatch_fetch(__h)"),
+        "export {{ host as default }} from ... must wrap in __SLICE_RC envelope, got:\n{lowered_reexp}"
+    );
+}

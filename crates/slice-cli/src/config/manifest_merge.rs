@@ -203,9 +203,10 @@ impl ResolvedExecutionConfig {
                 self.caps.allowed_env_keys.entry(k).or_insert(v);
             }
             for k in dirs.allow_env_inherit {
-                let v = std::env::var(&k).unwrap_or_default();
-                maybe_register_sensitive_env_dlp(&k, &v, &mut self.audit_secrets);
-                self.caps.allowed_env_keys.entry(k).or_insert(v);
+                if let Ok(v) = std::env::var(&k) {
+                    maybe_register_sensitive_env_dlp(&k, &v, &mut self.audit_secrets);
+                    self.caps.allowed_env_keys.entry(k).or_insert(v);
+                }
             }
             if let Some(ef) = dirs.env_file {
                 let env_path = match base_dir {
