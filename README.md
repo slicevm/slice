@@ -7,7 +7,7 @@
 Run untrusted LLM code, customer plugins, and edge services in `~1 us` cold starts and `13 - 23 MB` RSS -- with memory & CPU limits, network allowlists, secret-leak blocking, and `< 5 us` state rollbacks built in.
 
 [![CI](https://github.com/slicevm/slice/actions/workflows/ci.yml/badge.svg)](https://github.com/slicevm/slice/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.17.2-blue)](https://github.com/slicevm/slice/releases)
+[![Version](https://img.shields.io/badge/version-v0.18.0-blue)](https://github.com/slicevm/slice/releases)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](./LICENSE-MIT)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-33%20workloads-brightgreen)](./tests/reports/latest.md)
@@ -62,10 +62,10 @@ irm https://raw.githubusercontent.com/slicevm/slice/main/scripts/install.ps1 | i
 
 When running LLM-generated code, customer plugins, or thousands of isolated tenants on one node, containers and microVMs pay a massive tax in cold starts, RAM, and orchestration. Slice sandboxes execution directly inside a pure-Rust runtime with zero external daemon:
 
-| Capability | Slice (`v0.17.2`, Linux `x86_64`) | WASM Sandboxes (`Wasmtime` / `Pyodide`) | Local Docker Containers | Cloud MicroVM Sandboxes |
+| Capability | Slice (`v0.18.0`, Linux `x86_64`) | WASM Sandboxes (`Wasmtime` / `Pyodide`) | Local Docker Containers | Cloud MicroVM Sandboxes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Cold Start Latency** | **`0.69 us` P50** (`1.32 us` P99) | `15 - 200+ ms` | `200 - 900 ms` | `150 - 1,900 ms` |
-| **1,000-Tenant Density** | **`0.94 ms` total (`9.00 MB` RSS)** | Seconds / hundreds of MB | Minutes / GBs of RAM | Seconds / GBs of RAM |
+| **Cold Start Latency** | **`0.71 us` P50** (`1.32 us` P99) | `15 - 200+ ms` | `200 - 900 ms` | `150 - 1,900 ms` |
+| **1,000-Tenant Density** | **`0.94 ms` total (`8.88 MB` RSS)** | Seconds / hundreds of MB | Minutes / GBs of RAM | Seconds / GBs of RAM |
 | **Language & Ecosystem** | **Full ES2024+ TypeScript, npm, WinterTC, `node:*`, Wasm** | Limited subset / heavy runtime | Full OS image | Full OS image |
 | **Default Permissions** | **Deny-all** (explicit FS, net, env, exec allowlists) | Capability-based | Container flags | VM boundary |
 | **State Rollbacks** | **`< 5 us` in-memory VFS + KV snapshots** | Manual / external | Slow image commits | Slow disk/VM snapshots |
@@ -270,18 +270,18 @@ See [`SECURITY.md`](./SECURITY.md) for the full threat model and private vulnera
 ## Benchmarks at a Glance
 
 <!-- BENCHMARK_SUMMARY_START -->
-Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.17.2`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v26.14.0`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
+Across **33 real-world TypeScript apps, frameworks (`Hono`, `UnJS`, `Express`, `SvelteKit 3`), and agent case studies**, Slice (`v0.18.0`) beats **Deno (`v2.9.8`)** on **33/33**, **Node.js (`v26.14.0`)** on **33/33**, **Bun (`v1.4.5`)** on **33/33** cold one-shot runs, and **all 3 runtimes on 33/33 workloads in `--warm` pooled execution**.
 
-| Metric (`Linux x86_64`) | Slice (`v0.17.2`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v26.14.0`) |
+| Metric (`Linux x86_64`) | Slice (`v0.18.0`) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v26.14.0`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Isolate Cold Start (`P50` / `P99`)** | **`0.69 us` / `1.32 us`** | Process / VM | Process / VM | Process / VM |
-| **1,000-Tenant Swarm (Boot + Exec)** | **`0.94 ms` (`9.00 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
-| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`188,411 req/s`** (Tier-0) / **`174,511 req/s`** (Tier-1) | `105,211 req/s` | `111,449 req/s` | `62,409 req/s` |
-| **33-Workload Cold `.cas` Total** | **`448.6 ms`** (`1.69x` Bun / `6.25x` Node) | `757.3 ms` | `1,791.4 ms` | `2,804.5 ms` |
-| **33-Workload `--warm` Pooled Total** | **`162.8 ms`** (`4.65x` Bun / `17.23x` Node) | `757.3 ms` | `1,791.4 ms` | `2,804.5 ms` |
-| **Peak Memory (`Max RSS` Range)** | **`13.75 - 23.38 MB`** | `36.25 - 49.13 MB` | `45.86 - 62.23 MB` | `69.67 - 91.96 MB` |
+| **Isolate Cold Start (`P50` / `P99`)** | **`0.71 us` / `1.32 us`** | Process / VM | Process / VM | Process / VM |
+| **1,000-Tenant Swarm (Boot + Exec)** | **`0.94 ms` (`8.88 MB` RSS)** | `> 5,000 ms` | `> 15,000 ms` | `> 30,000 ms` |
+| **HTTP/1.1 Keep-Alive (`16k` Reqs)** | **`190,079 req/s`** (Tier-0) / **`144,383 req/s`** (Tier-1) | `82,371 req/s` | `95,084 req/s` | `55,382 req/s` |
+| **33-Workload Cold `.cas` Total** | **`452.3 ms`** (`1.72x` Bun / `6.32x` Node) | `778.1 ms` | `1,880.0 ms` | `2,856.8 ms` |
+| **33-Workload `--warm` Pooled Total** | **`155.9 ms`** (`4.99x` Bun / `18.33x` Node) | `778.1 ms` | `1,880.0 ms` | `2,856.8 ms` |
+| **Peak Memory (`Max RSS` Range)** | **`14.00 - 23.25 MB`** | `36.50 - 48.50 MB` | `46.00 - 61.92 MB` | `70.14 - 92.00 MB` |
 
-Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`ee2ae45`, `2026-12-17T00:18:10Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.17.2_20261217_001810Z_ee2ae45.md`](./tests/reports/bench_v0.17.2_20261217_001810Z_ee2ae45.md)).
+Full 33-workload breakdown, per-app latency and RSS tables, and run provenance (`b74a22e`, `2026-12-18T23:16:32Z`): **[`tests/reports/latest.md`](./tests/reports/latest.md)** (archive: [`bench_v0.18.0_20261218_231632Z_b74a22e.md`](./tests/reports/bench_v0.18.0_20261218_231632Z_b74a22e.md)).
 <!-- BENCHMARK_SUMMARY_END -->
 
 Reproduce the Linux `x86_64` numbers on your own hardware with Docker (about 5-8 minutes including image build; leaves your working tree clean apart from the generated report):
