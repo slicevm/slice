@@ -180,7 +180,9 @@ pub fn format_update_hint(method: InstallMethod) -> &'static str {
         InstallMethod::Cargo => {
             "Update: pull the latest source and run cargo install --path crates/slice-cli"
         }
-        InstallMethod::Unknown => "Update: https://slicevm.com/docs/cli/install/",
+        InstallMethod::Unknown => {
+            "Update: see https://slicevm.com/docs/cli/install/ for the install options"
+        }
     }
 }
 

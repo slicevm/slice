@@ -541,11 +541,17 @@ pub fn run_loopback_pkce_flow_with_device_name(
     resp.json()
 }
 
-/// Hosted Slice Cloud post-login landing page (used for `302` redirect when targeting `slicevm.com`).
-pub const CLI_SIGNED_IN_REDIRECT_URL: &str = "https://slicevm.com/console/cli-signed-in/";
+// The redirect targets are stored as whole header lines, ending in CRLF, so the URL in the
+// binary is followed by a line break and not by the next string literal. Tools that extract
+// URLs from the binary otherwise read the neighbouring text as part of the path.
 
-/// Hosted Slice Cloud denied-consent landing page (used for `302` redirect when targeting `slicevm.com`).
-pub const CLI_DENIED_REDIRECT_URL: &str = "https://slicevm.com/console/cli-denied/";
+/// `Location` header line of the hosted Slice Cloud post-login landing page (used for the `302`
+/// redirect when targeting `slicevm.com`).
+pub const CLI_SIGNED_IN_LOCATION: &str = "Location: https://slicevm.com/console/cli-signed-in/\r\n";
+
+/// `Location` header line of the hosted Slice Cloud denied-consent landing page (used for the
+/// `302` redirect when targeting `slicevm.com`).
+pub const CLI_DENIED_LOCATION: &str = "Location: https://slicevm.com/console/cli-denied/\r\n";
 
 /// Returns `true` when `api_base_url` points at the hosted `slicevm.com` control plane.
 pub(crate) fn is_hosted_slicevm_origin(api_base_url: Option<&str>) -> bool {
@@ -665,7 +671,7 @@ pub fn wait_for_loopback_callback_for_origin(
 
                 if let Some((_, err_code)) = params.iter().find(|(k, _)| k == "error") {
                     if use_hosted_redirect {
-                        let _ = write_http_redirect(&mut stream, CLI_DENIED_REDIRECT_URL);
+                        let _ = write_http_redirect(&mut stream, CLI_DENIED_LOCATION);
                     } else {
                         let body = render_callback_html(
                             "Authorization denied",
@@ -684,7 +690,7 @@ pub fn wait_for_loopback_callback_for_origin(
                     && !code.is_empty()
                 {
                     if use_hosted_redirect {
-                        let _ = write_http_redirect(&mut stream, CLI_SIGNED_IN_REDIRECT_URL);
+                        let _ = write_http_redirect(&mut stream, CLI_SIGNED_IN_LOCATION);
                     } else {
                         let body = render_callback_html(
                             "Signed in to Slice Cloud",
@@ -1046,10 +1052,13 @@ fn render_callback_html(title: &str, heading: &str, message: &str) -> String {
     )
 }
 
-fn write_http_redirect(stream: &mut std::net::TcpStream, location: &str) -> std::io::Result<()> {
+/// Writes a `302` response. `location_line` is a whole `Location: <url>\r\n` header line.
+fn write_http_redirect(
+    stream: &mut std::net::TcpStream,
+    location_line: &str,
+) -> std::io::Result<()> {
     let resp = format!(
-        "HTTP/1.1 302 Found\r\nLocation: {}\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-        location
+        "HTTP/1.1 302 Found\r\n{location_line}Cache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     stream.write_all(resp.as_bytes())?;
     stream.flush()
@@ -1225,7 +1234,7 @@ mod tests {
         let resp = handle.join().unwrap();
         assert!(resp.starts_with("HTTP/1.1 302 Found\r\n"), "resp: {resp}");
         assert!(
-            resp.contains(&format!("Location: {CLI_SIGNED_IN_REDIRECT_URL}\r\n")),
+            resp.contains("Location: https://slicevm.com/console/cli-signed-in/\r\n"),
             "resp: {resp}"
         );
         assert!(
@@ -1253,7 +1262,7 @@ mod tests {
             "resp2: {resp2}"
         );
         assert!(
-            resp2.contains(&format!("Location: {CLI_DENIED_REDIRECT_URL}\r\n")),
+            resp2.contains("Location: https://slicevm.com/console/cli-denied/\r\n"),
             "resp2: {resp2}"
         );
     }

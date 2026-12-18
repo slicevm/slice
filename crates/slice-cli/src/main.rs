@@ -156,7 +156,7 @@ fn cmd_upgrade(args: &[String]) -> Result<()> {
 #[cfg(not(feature = "cloud"))]
 fn cmd_upgrade(_args: &[String]) -> Result<()> {
     eprintln!(
-        "this build has no network upgrade support; see https://slicevm.com/docs/cli/install/"
+        "this build has no network upgrade support; see https://slicevm.com/docs/cli/install/ for the install options"
     );
     LAST_CLI_EXIT_CODE.store(2, std::sync::atomic::Ordering::Relaxed);
     Ok(())
