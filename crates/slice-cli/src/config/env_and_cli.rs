@@ -4,7 +4,8 @@ use super::{
     ResolvedExecutionConfig, apply_boacas_override, apply_dotenv_file_with_precedence,
     apply_tier_override, load_audit_egress_file, match_non_empty_flag_path,
     match_non_empty_flag_value, maybe_register_sensitive_env_dlp, parse_byte_size_usize,
-    parse_strict_u64, register_audit_egress_spec,
+    parse_scoped_secret_cli_spec, parse_strict_u64, register_audit_egress_spec,
+    resolve_scoped_secrets,
 };
 use anyhow::{Context, Result};
 use slice_sandbox::CapabilityToken;
@@ -32,6 +33,8 @@ impl ResolvedExecutionConfig {
             fuel_limit: 50_000_000,
             mem_limit: 16 * 1024 * 1024,
             audit_secrets: Vec::new(),
+            scoped_secrets: Vec::new(),
+            manifest_scoped_secrets: std::collections::BTreeMap::new(),
             warm_pool: false,
             deterministic_seed: None,
             server_port: None,
@@ -82,6 +85,7 @@ impl ResolvedExecutionConfig {
         let mut audit_egress_specs = Vec::new();
         let mut audit_egress_files = Vec::new();
         let mut env_files = Vec::new();
+        let mut cli_scoped_secret_specs: Vec<(String, Vec<String>, bool)> = Vec::new();
 
         // 1. Apply explicit `--config <path>` or `./slice.toml` via shared `apply_manifest_toml`
         let mut loaded_manifest_path: Option<PathBuf> = None;
@@ -477,6 +481,18 @@ impl ResolvedExecutionConfig {
                 arg_idx += 1;
                 continue;
             }
+            if let Some(spec) = match_non_empty_flag_value(args, &mut arg_idx, "--secret")? {
+                let (name, hosts) = parse_scoped_secret_cli_spec(spec, "--secret")?;
+                cli_scoped_secret_specs.push((name, hosts, true));
+                arg_idx += 1;
+                continue;
+            }
+            if let Some(spec) = match_non_empty_flag_value(args, &mut arg_idx, "--secret-plain")? {
+                let (name, hosts) = parse_scoped_secret_cli_spec(spec, "--secret-plain")?;
+                cli_scoped_secret_specs.push((name, hosts, false));
+                arg_idx += 1;
+                continue;
+            }
             if let Some(kvs) = match_non_empty_flag_value(args, &mut arg_idx, "--allow-env")? {
                 for item in kvs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     if let Some((k, v)) = item.split_once('=') {
@@ -695,6 +711,25 @@ impl ResolvedExecutionConfig {
             });
         for spec in &audit_egress_specs {
             register_audit_egress_spec(spec, cli_audit_base, &cfg.caps, &mut cfg.audit_secrets)?;
+        }
+
+        // Resolve host-scoped secrets (`slice.toml` `secrets` + CLI `--secret` / `--secret-plain`)
+        // after `.env`, `--allow-env`, and `--audit-egress` so env-name heuristics never override
+        // scoping and CLI flags override manifest entries for the same secret name (`#333`).
+        let mut merged_scoped_specs: Vec<(String, Vec<String>, bool)> = Vec::new();
+        for (name, hosts) in &cfg.manifest_scoped_secrets {
+            if !cli_scoped_secret_specs.iter().any(|(n, _, _)| n == name) {
+                merged_scoped_specs.push((name.clone(), hosts.clone(), true));
+            }
+        }
+        merged_scoped_specs.extend(cli_scoped_secret_specs);
+        if !merged_scoped_specs.is_empty() {
+            resolve_scoped_secrets(
+                &merged_scoped_specs,
+                &mut cfg.caps,
+                &mut cfg.audit_secrets,
+                &mut cfg.scoped_secrets,
+            )?;
         }
 
         Ok(cfg)

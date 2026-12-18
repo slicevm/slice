@@ -83,6 +83,7 @@ pub use outbound_http::{
 pub use parser_and_compiler::{
     compile_source_to_bytecode, disassemble_bytecode, is_tier0_slicesnp_compatible_ast,
 };
+pub use slice_sandbox::ScopedSecret;
 pub use slicesnp_codec::{SLICESNP_V2_VERSION, decode_slicesnp_module, encode_slicesnp_v2};
 pub use value_and_ast::{
     BinOp, BytecodeModule, BytecodeOp, ExecutionTier, Expr, JsFunction, JsValue, SNAPSHOT_MAGIC,

@@ -21,7 +21,8 @@ pub(crate) use manifest_merge::find_project_manifest_path;
 pub(crate) use manifest_merge::merge_manifest_toml_into_caps;
 pub(crate) use secrets_and_env::{
     apply_dotenv_file_to_caps_and_dlp, apply_dotenv_file_with_precedence, load_audit_egress_file,
-    maybe_register_sensitive_env_dlp, register_audit_egress_spec,
+    maybe_register_sensitive_env_dlp, parse_scoped_secret_cli_spec, register_audit_egress_spec,
+    resolve_scoped_secrets,
 };
 pub(crate) use watcher::OsNativeFileWatcher;
 #[cfg(test)]
@@ -44,6 +45,8 @@ pub(crate) struct ResolvedExecutionConfig {
     pub(crate) fuel_limit: u64,
     pub(crate) mem_limit: usize,
     pub(crate) audit_secrets: Vec<String>,
+    pub(crate) scoped_secrets: Vec<slice_sandbox::ScopedSecret>,
+    pub(crate) manifest_scoped_secrets: std::collections::BTreeMap<String, Vec<String>>,
     pub(crate) warm_pool: bool,
     pub(crate) deterministic_seed: Option<u64>,
     pub(crate) server_port: Option<u16>,

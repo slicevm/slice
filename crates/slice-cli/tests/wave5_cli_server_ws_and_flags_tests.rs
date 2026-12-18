@@ -156,7 +156,7 @@ throw new Error("boom-uncaught-handler");
     let srv_handle = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let caps = CapabilityToken::pure_compute();
-        let mut srv_iso = spawn_worker_isolate(1, None, &caps, &[], 500_000, 8 * 1024 * 1024);
+        let mut srv_iso = spawn_worker_isolate(1, None, &caps, &[], &[], 500_000, 8 * 1024 * 1024);
         let mut rbuf = vec![0u8; 16384];
         let mut wbuf = Vec::with_capacity(4096);
         serve_connection_with_isolate(
@@ -226,7 +226,7 @@ Slice.upgradeWebSocket({
     let srv = std::thread::spawn(move || -> Option<String> {
         let (stream, _) = listener.accept().unwrap();
         let caps = CapabilityToken::pure_compute();
-        let mut iso = spawn_worker_isolate(1, None, &caps, &[], 2_000_000, 8 * 1024 * 1024);
+        let mut iso = spawn_worker_isolate(1, None, &caps, &[], &[], 2_000_000, 8 * 1024 * 1024);
         let mut rbuf = vec![0u8; 16384];
         let mut wbuf = Vec::with_capacity(4096);
         serve_connection_with_isolate(
@@ -307,7 +307,7 @@ Slice.upgradeWebSocket({
     let srv2 = std::thread::spawn(move || {
         let (stream, _) = listener2.accept().unwrap();
         let caps = CapabilityToken::pure_compute();
-        let mut iso = spawn_worker_isolate(1, None, &caps, &[], 2_000_000, 8 * 1024 * 1024);
+        let mut iso = spawn_worker_isolate(1, None, &caps, &[], &[], 2_000_000, 8 * 1024 * 1024);
         let mut rbuf = vec![0u8; 16384];
         let mut wbuf = Vec::with_capacity(4096);
         serve_connection_with_isolate(
@@ -720,7 +720,7 @@ fn test_wave5_tenant_dir_default_and_negative_cache_transient_copy_and_write_vec
     let srv = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let caps = CapabilityToken::pure_compute();
-        let mut iso = spawn_worker_isolate(1, None, &caps, &[], 5_000_000, 16 * 1024 * 1024);
+        let mut iso = spawn_worker_isolate(1, None, &caps, &[], &[], 5_000_000, 16 * 1024 * 1024);
         let mut rbuf = vec![0u8; 16384];
         let mut wbuf = Vec::with_capacity(4096);
         serve_connection_with_isolate(

@@ -17,6 +17,7 @@ pub(crate) struct BoaSessionFlags {
     pub(crate) has_fs_grants: bool,
     pub(crate) has_net_hosts: bool,
     pub(crate) has_egress_secrets: bool,
+    pub(crate) has_scoped_secrets: bool,
     pub(crate) has_env_keys: bool,
     pub(crate) has_exec_bins: bool,
     pub(crate) has_extensions: bool,

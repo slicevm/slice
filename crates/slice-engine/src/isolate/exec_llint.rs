@@ -244,7 +244,7 @@ impl SliceIsolate {
         let mut cas_guard = crate::boa_realm::ActiveCasArchiveGuard::enter(Some(archive));
         let last_val = self.exec_boa_full_es_vm(&js_src)?;
         self.cas_modules_resolved += cas_guard.finish();
-        let has_secrets = !self.egress_audit_secrets.is_empty();
+        let has_secrets = self.has_any_egress_secrets();
         let has_custom_http_res =
             !need_return_str && crate::boa_realm::BOA_HTTP_RES.with(|res| res.borrow().is_some());
         let ret_str =
@@ -518,7 +518,7 @@ impl SliceIsolate {
             self.last_return_json =
                 crate::value_and_ast::js_value_to_optional_json_string(&last_val);
         }
-        let has_secrets = !self.egress_audit_secrets.is_empty();
+        let has_secrets = self.has_any_egress_secrets();
         let ret_str = if need_return_str || has_secrets || self.stdout.is_empty() {
             last_val.to_string()
         } else {

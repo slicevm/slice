@@ -168,6 +168,8 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
                 let allow_private_networks =
                     crate::boa_realm::BOA_ALLOW_PRIVATE_NETS.with(|p| p.get());
                 let egress_secrets: Vec<String> = BOA_EGRESS_SECRETS.with(|s| s.borrow().clone());
+                let scoped_secrets: Vec<slice_sandbox::CompiledScopedSecret> =
+                    crate::boa_realm::BOA_SCOPED_SECRETS.with(|s| s.borrow().clone());
                 let mem_budget = BOA_KV_MEM_BUDGET.with(|m| m.get());
                 let pool = FetchReactorPool::global();
 
@@ -182,6 +184,7 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
                     let t_id = tenant_id.clone();
                     let n_hosts = net_hosts.clone();
                     let e_secrets = egress_secrets.clone();
+                    let s_secrets = scoped_secrets.clone();
 
                     EVENT_LOOP_STATE.with(|st| {
                         st.borrow_mut().in_flight_fetches.insert(
@@ -208,6 +211,7 @@ pub(crate) fn drive_event_loop_to_completion(ctx: &mut Context) {
                         net_hosts: n_hosts,
                         allow_private_networks,
                         egress_secrets: e_secrets,
+                        scoped_secrets: s_secrets,
                         mem_budget,
                         tx,
                     });

@@ -8,11 +8,12 @@ use super::{
     BOA_DIRTY_SUBSYSTEMS, BOA_EGRESS_SECRETS, BOA_ENV_MAP, BOA_EXEC_BINS, BOA_EXEC_DIRTY,
     BOA_FETCH_MOCKS, BOA_FUEL_BUDGET, BOA_HTTP_REQ, BOA_HTTP_RES, BOA_KV_MEM_BUDGET,
     BOA_LAST_EXIT_CODE, BOA_LAST_OCAP_VIOLATION, BOA_NET_HOSTS, BOA_PROCESS_EXIT,
-    BOA_SES_BASELINE_SIGS, BOA_SES_INTL_SIG_PAIR, BOA_STDOUT, BOA_UNCAUGHT_ERROR,
-    BOA_UNHANDLED_REJECTIONS, BOA_VIOLATION, BOA_WAIT_UNTIL_COUNT, BOA_WS_UPGRADED, BoaFsCaps,
-    CapturedBoaHttpRes, DIRTY_ALS, DIRTY_EVENT_LOOP, DIRTY_FETCH_MOCK, DIRTY_SOCKETS, DIRTY_WASM,
-    DIRTY_WEBSOCKET, EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC, EXEC_DIRTY_EXIT,
-    EXEC_DIRTY_REJECTIONS, EXEC_DIRTY_UNCAUGHT, SES_INTRINSIC_COUNT, SesIntlSigDelta, SesProtoSig,
+    BOA_SCOPED_SECRETS, BOA_SES_BASELINE_SIGS, BOA_SES_INTL_SIG_PAIR, BOA_STDOUT,
+    BOA_UNCAUGHT_ERROR, BOA_UNHANDLED_REJECTIONS, BOA_VIOLATION, BOA_WAIT_UNTIL_COUNT,
+    BOA_WS_UPGRADED, BoaFsCaps, CapturedBoaHttpRes, DIRTY_ALS, DIRTY_EVENT_LOOP, DIRTY_FETCH_MOCK,
+    DIRTY_SOCKETS, DIRTY_WASM, DIRTY_WEBSOCKET, EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC,
+    EXEC_DIRTY_EXIT, EXEC_DIRTY_REJECTIONS, EXEC_DIRTY_UNCAUGHT, SES_INTRINSIC_COUNT,
+    SesIntlSigDelta, SesProtoSig,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use slice_sandbox::SandboxViolation;
@@ -30,6 +31,7 @@ pub(crate) struct SavedIsolateContextGuard {
     pub(crate) saved_net_hosts: FxHashSet<String>,
     pub(crate) saved_allow_private_nets: bool,
     pub(crate) saved_egress_secrets: Vec<String>,
+    pub(crate) saved_scoped_secrets: Vec<slice_sandbox::CompiledScopedSecret>,
     pub(crate) saved_env_map: FxHashMap<String, String>,
     pub(crate) saved_exec_bins: Vec<String>,
     pub(crate) saved_allowed_extensions: Vec<String>,
@@ -78,6 +80,8 @@ impl SavedIsolateContextGuard {
         let saved_allow_private_nets = BOA_ALLOW_PRIVATE_NETS.with(|p| p.replace(false));
         let saved_egress_secrets =
             BOA_EGRESS_SECRETS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        let saved_scoped_secrets =
+            BOA_SCOPED_SECRETS.with(|s| std::mem::take(&mut *s.borrow_mut()));
         let saved_env_map = BOA_ENV_MAP.with(|m| std::mem::take(&mut *m.borrow_mut()));
         let saved_exec_bins = BOA_EXEC_BINS.with(|b| std::mem::take(&mut *b.borrow_mut()));
         let saved_allowed_extensions =
@@ -168,6 +172,7 @@ impl SavedIsolateContextGuard {
             saved_net_hosts,
             saved_allow_private_nets,
             saved_egress_secrets,
+            saved_scoped_secrets,
             saved_env_map,
             saved_exec_bins,
             saved_allowed_extensions,
@@ -246,6 +251,8 @@ impl Drop for SavedIsolateContextGuard {
         BOA_ALLOW_PRIVATE_NETS.with(|p| p.set(self.saved_allow_private_nets));
         BOA_EGRESS_SECRETS
             .with(|s| *s.borrow_mut() = std::mem::take(&mut self.saved_egress_secrets));
+        BOA_SCOPED_SECRETS
+            .with(|s| *s.borrow_mut() = std::mem::take(&mut self.saved_scoped_secrets));
         BOA_ENV_MAP.with(|m| *m.borrow_mut() = std::mem::take(&mut self.saved_env_map));
         BOA_EXEC_BINS.with(|b| *b.borrow_mut() = std::mem::take(&mut self.saved_exec_bins));
         BOA_ALLOWED_EXTENSIONS

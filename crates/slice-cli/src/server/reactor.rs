@@ -153,6 +153,7 @@ pub(crate) fn run_reactor_worker_loop(
         shared.deterministic_seed,
         &shared.caps,
         &shared.audit_secrets,
+        &shared.scoped_secrets,
         shared.fuel_limit,
         shared.mem_limit,
     );
@@ -285,6 +286,7 @@ pub(crate) fn run_reactor_worker_loop(
                             shared.deterministic_seed,
                             &shared.caps,
                             &shared.audit_secrets,
+                            &shared.scoped_secrets,
                             shared.fuel_limit,
                             shared.mem_limit,
                         );

@@ -116,6 +116,9 @@ fn execute_single_test_file(
     for sec in &file_cfg.audit_secrets {
         isolate.add_egress_audit_secret(sec.clone());
     }
+    for sec in &file_cfg.scoped_secrets {
+        isolate.add_scoped_secret(sec.clone());
+    }
     let metrics = isolate.execute_bytecode(&bytecode, None)?;
 
     let mut passed = 0usize;

@@ -20,7 +20,7 @@ impl SliceIsolate {
         ret_str: &str,
         check_http_res: bool,
     ) -> Result<(), SandboxViolation> {
-        if self.egress_audit_secrets.is_empty() {
+        if !self.has_any_egress_secrets() {
             return Ok(());
         }
         for line in &self.stdout {
@@ -137,7 +137,7 @@ impl SliceIsolate {
             let ret_str = std::str::from_utf8(&bytecode[8..])
                 .unwrap_or("Uncaught SyntaxError")
                 .to_string();
-            if !self.egress_audit_secrets.is_empty() {
+            if self.has_any_egress_secrets() {
                 self.verify_egress_not_leaked(&ret_str)?;
             }
             let total_ns = start.elapsed().as_nanos() as u64;
@@ -175,7 +175,7 @@ impl SliceIsolate {
                 self.exec_boa_full_es_vm(js_code)?
             };
             self.cas_modules_resolved += cas_guard.finish();
-            let has_secrets = !self.egress_audit_secrets.is_empty();
+            let has_secrets = self.has_any_egress_secrets();
             let has_custom_http_res =
                 !need_return_str && BOA_HTTP_RES.with(|res| res.borrow().is_some());
             let is_uncaught_val =
@@ -407,7 +407,7 @@ impl SliceIsolate {
             self.last_return_json =
                 crate::value_and_ast::js_value_to_optional_json_string(&last_val);
         }
-        let has_secrets = !self.egress_audit_secrets.is_empty();
+        let has_secrets = self.has_any_egress_secrets();
         let ret_str = if need_return_str || has_secrets || self.stdout.is_empty() {
             last_val.to_string()
         } else {

@@ -11,7 +11,9 @@ use super::{
     normalize_ws_url_to_http, verify_ws_outbound_dlp, ws_payload_to_event_data,
 };
 use crate::bindings::helpers::{active_tenant_id_or_default, record_boa_violation_once};
-use crate::boa_realm::{BOA_KV_MEM_BUDGET, DIRTY_WEBSOCKET, mark_subsystem_dirty};
+use crate::boa_realm::{
+    BOA_KV_MEM_BUDGET, BOA_SCOPED_SECRETS, DIRTY_WEBSOCKET, mark_subsystem_dirty,
+};
 use crate::intrinsics::base64_decode;
 use crate::outbound_http::{
     MAX_OUTBOUND_HEADER_BYTES, OutboundStream, dial_fresh_outbound_stream,
@@ -120,7 +122,7 @@ pub(crate) fn ws_client_connect(raw_url: &str, protocols: &str) -> Result<String
         return Err("InvalidWebSocketHandshake: CRLF or control character blocked".to_string());
     }
 
-    crate::outbound_http::check_boa_outbound_fetch_dlp(raw_url, protocols, b"")?;
+    crate::outbound_http::check_boa_outbound_fetch_dlp_for_host(&parts, raw_url, protocols, b"")?;
 
     let matched_mock = BOA_WS_MOCKS.with(|m| {
         let map = m.borrow();
@@ -177,19 +179,41 @@ pub(crate) fn ws_client_connect(raw_url: &str, protocols: &str) -> Result<String
     let verified_addrs = resolve_and_verify_ssrf_socket_addrs(&parts, explicit_host_grant)?;
     let mut stream = dial_fresh_outbound_stream(&parts, &verified_addrs)?;
 
+    let (wire_path_and_query, wire_protocols) = BOA_SCOPED_SECRETS.with(|scoped_cell| {
+        let scoped = scoped_cell.borrow();
+        if scoped.is_empty() {
+            return (parts.path_and_query.clone(), protocols.trim().to_string());
+        }
+        let pq = slice_sandbox::substitute_scoped_placeholders_for_host(
+            &scoped,
+            &parts.hostname,
+            parts.port,
+            &parts.path_and_query,
+        )
+        .into_owned();
+        let pr = slice_sandbox::substitute_scoped_placeholders_for_host(
+            &scoped,
+            &parts.hostname,
+            parts.port,
+            protocols.trim(),
+        )
+        .into_owned();
+        (pq, pr)
+    });
+
     let sec_key = generate_sec_websocket_key();
     let expected_accept = compute_websocket_accept_key(&sec_key);
     let mut req_buf = Vec::with_capacity(256);
     let _ = write!(
         &mut req_buf,
         "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n",
-        parts.path_and_query, parts.host_header, sec_key
+        wire_path_and_query, parts.host_header, sec_key
     );
-    if !protocols.trim().is_empty() {
+    if !wire_protocols.is_empty() {
         let _ = write!(
             &mut req_buf,
             "Sec-WebSocket-Protocol: {}\r\n",
-            protocols.trim()
+            wire_protocols
         );
     }
     req_buf.extend_from_slice(b"\r\n");
@@ -360,7 +384,19 @@ fn drain_available_live_frames(
                     }
                     return;
                 }
-                Ok(Some(WsFrameStep::Message { opcode, payload })) => {
+                Ok(Some(WsFrameStep::Message {
+                    opcode,
+                    mut payload,
+                })) => {
+                    BOA_SCOPED_SECRETS.with(|scoped_cell| {
+                        let scoped = scoped_cell.borrow();
+                        if !scoped.is_empty() {
+                            slice_sandbox::scrub_scoped_secret_values_in_bytes(
+                                &scoped,
+                                &mut payload,
+                            );
+                        }
+                    });
                     let is_binary = opcode == WS_OPCODE_BINARY;
                     let data = ws_payload_to_event_data(is_binary, payload);
                     ws.queued_events.push(WireWsEvent {

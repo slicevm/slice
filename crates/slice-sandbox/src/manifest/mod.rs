@@ -55,6 +55,8 @@ pub struct SliceManifest {
     pub trust_directives: Option<bool>,
     #[serde(default)]
     pub artifacts_dir: Option<String>,
+    #[serde(default)]
+    pub scoped_secrets: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for SliceManifest {
@@ -79,6 +81,7 @@ impl Default for SliceManifest {
             tls_key: None,
             trust_directives: None,
             artifacts_dir: None,
+            scoped_secrets: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -338,6 +341,15 @@ impl SliceManifest {
                             manifest.tls_key = Some(tk);
                         }
                     }
+                    ("", "secrets") | ("capabilities", "secrets") | ("security", "secrets") => {
+                        parse_inline_scoped_secrets_table(val, &mut manifest.scoped_secrets);
+                    }
+                    ("secrets", _) => {
+                        let hosts = parse_toml_string_array(val);
+                        if !key.is_empty() && !hosts.is_empty() {
+                            manifest.scoped_secrets.insert(key.to_string(), hosts);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -379,5 +391,64 @@ RUNTIME_ENGINE = "Slice-NexusJS"
 "#,
             project_name
         )
+    }
+}
+
+fn parse_inline_scoped_secrets_table(
+    raw: &str,
+    out: &mut std::collections::BTreeMap<String, Vec<String>>,
+) {
+    let trimmed = raw.trim();
+    let inner = trimmed
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .unwrap_or("")
+        .trim();
+    if inner.is_empty() {
+        return;
+    }
+    let bytes = inner.as_bytes();
+    let mut start = 0usize;
+    let mut depth = 0i32;
+    let mut in_quote: Option<u8> = None;
+    let mut i = 0usize;
+    while i <= bytes.len() {
+        let at_end = i == bytes.len();
+        let ch = if at_end { b',' } else { bytes[i] };
+        if !at_end {
+            if let Some(q) = in_quote {
+                if ch == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if ch == q {
+                    in_quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            match ch {
+                b'"' | b'\'' => {
+                    in_quote = Some(ch);
+                    i += 1;
+                    continue;
+                }
+                b'[' | b'{' => depth += 1,
+                b']' | b'}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if (at_end || (ch == b',' && depth == 0)) && start < i {
+            let entry = inner[start..i].trim();
+            if let Some((k, v)) = entry.split_once('=') {
+                let name = k.trim().trim_matches('"').trim_matches('\'').trim();
+                let hosts = parse_toml_string_array(v.trim());
+                if !name.is_empty() && !hosts.is_empty() {
+                    out.insert(name.to_string(), hosts);
+                }
+            }
+            start = i + 1;
+        }
+        i += 1;
     }
 }

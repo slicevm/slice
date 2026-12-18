@@ -10,15 +10,16 @@ use crate::boa_realm::{
     BOA_DET_STATE, BOA_DIRTY_SUBSYSTEMS, BOA_EGRESS_SECRETS, BOA_ENV_MAP, BOA_EXEC_BINS,
     BOA_EXEC_DIRTY, BOA_FETCH_MOCKS, BOA_FUEL_BUDGET, BOA_HTTP_RES, BOA_KV_MEM_BUDGET,
     BOA_LAST_EXIT_CODE, BOA_LAST_OCAP_VIOLATION, BOA_NET_HOSTS, BOA_PROCESS_EXIT,
-    BOA_SES_INTL_SIG_PAIR, BOA_STDOUT, BOA_UNCAUGHT_ERROR, BOA_UNHANDLED_REJECTIONS,
-    BOA_VFS_OWNER_TENANT, BOA_VFS_STATE, BOA_VIOLATION, BOA_WAIT_UNTIL_COUNT, BOA_WS_UPGRADED,
-    CHECKPOINT_SLAB, DIRTY_FETCH_MOCK, DIRTY_SOCKETS, DIRTY_VFS, DIRTY_WASM, DIRTY_WEBSOCKET,
-    DIRTY_WORKERS, EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC, EXEC_DIRTY_EXIT, EXEC_DIRTY_REJECTIONS,
-    EXEC_DIRTY_UNCAUGHT, REALM_CTL_RESET_FS_WATCHERS, REALM_CTL_RESET_WU, REALM_CTL_SET_DET_MODE,
-    REALM_CTL_SET_NEXT_TICK, REALM_CTL_SYNC_ENV, WarmBoaRealm, acquire_warm_boa_realm,
-    call_realm_ctl, create_bare_boa_realm, create_warm_boa_realm, ensure_realm_shards,
-    ensure_vfs_tenant_affinity, first_ses_proto_sig_mismatch_idx, mark_exec_dirty,
-    release_prewarmed_boa_realm, try_acquire_pooled_boa_realm, vfs_owner_namespace,
+    BOA_SCOPED_SECRETS, BOA_SES_INTL_SIG_PAIR, BOA_STDOUT, BOA_UNCAUGHT_ERROR,
+    BOA_UNHANDLED_REJECTIONS, BOA_VFS_OWNER_TENANT, BOA_VFS_STATE, BOA_VIOLATION,
+    BOA_WAIT_UNTIL_COUNT, BOA_WS_UPGRADED, CHECKPOINT_SLAB, DIRTY_FETCH_MOCK, DIRTY_SOCKETS,
+    DIRTY_VFS, DIRTY_WASM, DIRTY_WEBSOCKET, DIRTY_WORKERS, EXEC_DIRTY_ARGV, EXEC_DIRTY_CHILD_PROC,
+    EXEC_DIRTY_EXIT, EXEC_DIRTY_REJECTIONS, EXEC_DIRTY_UNCAUGHT, REALM_CTL_RESET_FS_WATCHERS,
+    REALM_CTL_RESET_WU, REALM_CTL_SET_DET_MODE, REALM_CTL_SET_NEXT_TICK, REALM_CTL_SYNC_ENV,
+    WarmBoaRealm, acquire_warm_boa_realm, call_realm_ctl, create_bare_boa_realm,
+    create_warm_boa_realm, ensure_realm_shards, ensure_vfs_tenant_affinity,
+    first_ses_proto_sig_mismatch_idx, mark_exec_dirty, release_prewarmed_boa_realm,
+    try_acquire_pooled_boa_realm, vfs_owner_namespace,
 };
 use crate::boacas::{
     BOACAS_FLAG_HAS_KV_SANDBOX, BOACAS_FLAG_HAS_SEMVER_FAST, BOACAS_FLAG_HAS_WORKER,
@@ -157,6 +158,7 @@ pub(crate) fn scrub_boa_thread_locals_on_unwind() {
     });
     BOA_NET_HOSTS.with(|h| h.borrow_mut().clear());
     BOA_EGRESS_SECRETS.with(|s| s.borrow_mut().clear());
+    BOA_SCOPED_SECRETS.with(|s| s.borrow_mut().clear());
     BOA_ENV_MAP.with(|m| m.borrow_mut().clear());
     BOA_EXEC_BINS.with(|b| b.borrow_mut().clear());
     let exec_dirty = BOA_EXEC_DIRTY.with(|c| c.replace(0));
@@ -580,6 +582,16 @@ impl SliceIsolate {
                 vec.extend(self.egress_audit_secrets.iter().cloned());
             }
         });
+        let has_scoped_secrets = !self.scoped_secrets.is_empty();
+        BOA_SCOPED_SECRETS.with(|s| {
+            let mut vec = s.borrow_mut();
+            if !vec.is_empty() {
+                vec.clear();
+            }
+            if has_scoped_secrets {
+                vec.extend(self.scoped_secrets.iter().cloned());
+            }
+        });
         let has_env_keys = !self.compartment.capabilities.allowed_env_keys.is_empty();
         BOA_ENV_MAP.with(|m| {
             let mut map = m.borrow_mut();
@@ -644,6 +656,7 @@ impl SliceIsolate {
             has_fs_grants,
             has_net_hosts,
             has_egress_secrets,
+            has_scoped_secrets,
             has_env_keys,
             has_exec_bins,
             has_extensions,
@@ -781,6 +794,15 @@ impl SliceIsolate {
                 vec.clear();
                 if vec.capacity() > 64 {
                     vec.shrink_to(16);
+                }
+            });
+        }
+        if flags.has_scoped_secrets {
+            BOA_SCOPED_SECRETS.with(|s| {
+                let mut vec = s.borrow_mut();
+                vec.clear();
+                if vec.capacity() > 16 {
+                    vec.shrink_to(4);
                 }
             });
         }

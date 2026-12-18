@@ -97,6 +97,13 @@ impl ResolvedExecutionConfig {
         {
             self.trust_directives = td;
         }
+        if !m.scoped_secrets.is_empty() {
+            for (k, hosts) in &m.scoped_secrets {
+                self.manifest_scoped_secrets
+                    .entry(k.clone())
+                    .or_insert_with(|| hosts.clone());
+            }
+        }
         merge_parsed_manifest_into_caps_and_dlp(
             m,
             base_dir,
