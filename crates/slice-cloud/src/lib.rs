@@ -21,6 +21,7 @@ pub mod http;
 pub mod keys;
 pub mod manifest;
 pub mod mcp;
+pub mod secrets;
 pub mod upgrade;
 
 pub use cli::{CloudError, ExitCode, OutputMode, main};

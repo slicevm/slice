@@ -2160,6 +2160,7 @@ dependencies = [
  "slice-engine",
  "slice-sandbox",
  "webpki-roots",
+ "x25519-dalek",
 ]
 
 [[package]]

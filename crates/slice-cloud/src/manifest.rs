@@ -18,6 +18,18 @@ pub struct CloudManifest {
     pub account: Option<String>,
     pub functions: BTreeMap<String, CloudFunctionConfig>,
     pub mcp_servers: BTreeMap<String, CloudMcpServerConfig>,
+    #[serde(default)]
+    pub secrets: BTreeMap<String, CloudSecretConfig>,
+}
+
+/// `[cloud.secrets.<NAME>]` metadata entry (hosts and mode only; never stores secret values).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSecretConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// Default local-execution settings used when `[cloud.functions.<name>]` omits a key
@@ -44,6 +56,8 @@ pub struct CloudFunctionConfig {
     pub max_in_flight: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_net: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_inputs: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +99,9 @@ impl CloudFunctionConfig {
         }
         if let Some(v) = &self.allow_net {
             settings.insert("allowNet".to_string(), json!(v));
+        }
+        if let Some(v) = &self.secrets {
+            settings.insert("secrets".to_string(), json!(v));
         }
         if let Some(v) = self.log_inputs {
             settings.insert("logInputs".to_string(), json!(v));
@@ -195,6 +212,16 @@ impl CloudManifest {
                         validate_server_name(&segs[2], file_label, line_no)?;
                         manifest.mcp_servers.entry(segs[2].clone()).or_default();
                         CloudSection::McpServer(segs[2].clone())
+                    }
+                    3 if segs[1] == "secrets" => {
+                        crate::secrets::validate_secret_name(&segs[2]).map_err(|e| {
+                            CloudError::validation(format!(
+                                "{}:{}: {}",
+                                file_label, line_no, e.message
+                            ))
+                        })?;
+                        manifest.secrets.entry(segs[2].clone()).or_default();
+                        CloudSection::Secret(segs[2].clone())
                     }
                     5 if segs[1] == "mcp" && segs[3] == "tools" => {
                         validate_server_name(&segs[2], file_label, line_no)?;
@@ -323,6 +350,18 @@ impl CloudManifest {
                         "allow_net" => {
                             f.allow_net = Some(parse_string_array(val, file_label, line_no)?);
                         }
+                        "secrets" => {
+                            let names = parse_string_array(val, file_label, line_no)?;
+                            for sname in &names {
+                                crate::secrets::validate_secret_name(sname).map_err(|e| {
+                                    CloudError::validation(format!(
+                                        "{}:{}: {}",
+                                        file_label, line_no, e.message
+                                    ))
+                                })?;
+                            }
+                            f.secrets = Some(names);
+                        }
                         "log_inputs" => f.log_inputs = Some(parse_bool(val, file_label, line_no)?),
                         "smoke_input" => {
                             f.smoke_input = Some(parse_string(val, file_label, line_no)?)
@@ -331,6 +370,44 @@ impl CloudManifest {
                             return Err(CloudError::validation(format!(
                                 "{}:{}: unknown key '{}' in [cloud.functions.{}]",
                                 file_label, line_no, key, fn_name
+                            )));
+                        }
+                    }
+                }
+                CloudSection::Secret(secret_name) => {
+                    let sec = manifest.secrets.get_mut(secret_name).unwrap();
+                    match key {
+                        "hosts" => {
+                            let hosts = parse_string_array(val, file_label, line_no)?;
+                            crate::secrets::validate_secret_hosts(&hosts).map_err(|e| {
+                                CloudError::validation(format!(
+                                    "{}:{}: {}",
+                                    file_label, line_no, e.message
+                                ))
+                            })?;
+                            sec.hosts = Some(hosts);
+                        }
+                        "mode" => {
+                            let raw_mode = parse_string(val, file_label, line_no)?;
+                            let valid_mode = crate::secrets::validate_secret_mode(&raw_mode)
+                                .map_err(|e| {
+                                    CloudError::validation(format!(
+                                        "{}:{}: {}",
+                                        file_label, line_no, e.message
+                                    ))
+                                })?;
+                            sec.mode = Some(valid_mode.to_string());
+                        }
+                        "value" => {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: secret values must never be stored in slice.toml; run 'slice cloud secrets set {}' instead",
+                                file_label, line_no, secret_name
+                            )));
+                        }
+                        _ => {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: unknown key '{}' in [cloud.secrets.{}] (only 'hosts' and 'mode' are allowed)",
+                                file_label, line_no, key, secret_name
                             )));
                         }
                     }
@@ -507,6 +584,7 @@ impl CloudManifest {
 enum CloudSection {
     Root,
     Function(String),
+    Secret(String),
     McpServer(String),
     McpTool(String, String),
 }

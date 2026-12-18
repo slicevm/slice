@@ -1217,8 +1217,27 @@ fn map_http_error(resp: &HttpResponse) -> CloudError {
             .cloned()
     });
 
+    let mut message = message;
+    if resp.status == 409
+        && code == "in_use"
+        && let Some(val) = &parsed_val
+        && let Some(used_by) = val
+            .get("usedBy")
+            .or_else(|| val.get("error").and_then(|e| e.get("usedBy")))
+            .or_else(|| val.get("functions"))
+            .or_else(|| val.get("error").and_then(|e| e.get("functions")))
+            .and_then(|v| v.as_array())
+    {
+        let names: Vec<&str> = used_by.iter().filter_map(|v| v.as_str()).collect();
+        if !names.is_empty() && !names.iter().all(|n| message.contains(n)) {
+            message = format!("{} (used by: {})", message, names.join(", "));
+        }
+    }
+
     let exit_code = match resp.status {
+        400 => ExitCode::Validation,
         401 | 403 => ExitCode::Auth,
+        409 if code == "limit" => ExitCode::Quota,
         409 => ExitCode::Conflict,
         413 => ExitCode::Quota,
         429 if code != "rate_limited" => ExitCode::Quota,
