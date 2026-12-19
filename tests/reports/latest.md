@@ -1,12 +1,12 @@
 # SliceVM - Full 33-Workload & MicroVM Benchmark Report
 
-* **Slice Version:** `v0.17.2` (Commit `ee2ae45`)
-* **Generated Timestamp (UTC):** `2026-12-17T00:18:10Z`
-* **Archive File:** [`tests/reports/bench_v0.17.2_20261217_001810Z_ee2ae45.md`](./bench_v0.17.2_20261217_001810Z_ee2ae45.md)
+* **Slice Version:** `v0.18.0` (Commit `b74a22e`)
+* **Generated Timestamp (UTC):** `2026-12-18T23:16:32Z`
+* **Archive File:** [`tests/reports/bench_v0.18.0_20261218_231632Z_b74a22e.md`](./bench_v0.18.0_20261218_231632Z_b74a22e.md)
 * **Canonical Latest Report:** [`tests/reports/latest.md`](./latest.md)
 * **Environment:** `Linux x86_64 Docker (io_uring SQPOLL + WRPKRU)`
 * **Compared Runtimes:**
-  * **Slice:** `v0.17.2` (Default `SLICEBC\x01` Precompiled Boa `CodeBlock` CAS + Monomorphic Inline Caching `get_fast` + Iterative ECMA-404 `JSON.parse`)
+  * **Slice:** `v0.18.0` (Default `SLICEBC\x01` Precompiled Boa `CodeBlock` CAS + Monomorphic Inline Caching `get_fast` + Iterative ECMA-404 `JSON.parse`)
   * **Bun:** `v1.4.5` (JavaScriptCore)
   * **Deno:** `v2.9.8` (V8)
   * **Node.js:** `v26.14.0` (V8 native TypeScript execution)
@@ -19,10 +19,10 @@ Across all **33 real-world multi-file TypeScript applications, framework suites,
 
 | Metric | Linux (`x86_64` Docker) | Windows (`x86_64` Host) | Comparison vs Runtimes & MicroVMs |
 | :--- | :---: | :---: | :--- |
-| **Single Isolate Cold-Start (Min / P50 / P99)** | **`0.66 us` / `0.69 us` / `1.32 us`** | **`0.60 us` / `0.70 us` / `1.90 us`** | **~120,000x faster than 125ms Firecracker VM** |
-| **1,000-Tenant MicroVM Swarm (Boot + Exec)** | **`0.94 ms`** (`9.00 MB` RSS) | **`1.07 ms`** (`6.80 MB` RSS) | **> 10,000x faster than container/VM swarms** |
-| **500-Module Monorepo Cold Boot (`0 stat()`)** | **`3.161 ms`** (`72.61 us` in-mem) | **`10.355 ms`** (`225.70 us` in-mem) | **22.3x faster than Node.js (`1,500+ stat()`)** |
-| **10,000 Direct Kernel Ring I/O Completions** | **`0.01 ms`** | **`3.93 ms`** | **Zero worker-thread lock contention** |
+| **Single Isolate Cold-Start (Min / P50 / P99)** | **`0.67 us` / `0.71 us` / `1.32 us`** | **`1.00 us` / `1.20 us` / `1.60 us`** | **~120,000x faster than 125ms Firecracker VM** |
+| **1,000-Tenant MicroVM Swarm (Boot + Exec)** | **`0.94 ms`** (`8.88 MB` RSS) | **`1.51 ms`** (`6.81 MB` RSS) | **> 10,000x faster than container/VM swarms** |
+| **500-Module Monorepo Cold Boot (`0 stat()`)** | **`3.545 ms`** (`131.54 us` in-mem) | **`12.159 ms`** (`206.90 us` in-mem) | **19.9x faster than Node.js (`1,500+ stat()`)** |
+| **10,000 Direct Kernel Ring I/O Completions** | **`0.01 ms`** | **`4.64 ms`** | **Zero worker-thread lock contention** |
 | **5-Ring Security Containment Verification** | **`5 / 5 PASS`** | **`5 / 5 PASS`** | **OCap + SES + Fuel + SSRF/DLP + MPK** |
 
 ---
@@ -31,11 +31,11 @@ Across all **33 real-world multi-file TypeScript applications, framework suites,
 
 | Server / Runtime | Throughput (`req/s`) | Avg Latency / Req | Total Time (`16k` Reqs) | Relative Speedup vs Runtimes |
 | :--- | :---: | :---: | :---: | :--- |
-| **`slice serve` (Tier-0 CAS, `--workers=8`)** | **`188,411 req/s`** | **`5.31 us/req`** | **`84.9 ms`** | **`1.79x` faster than `Bun.serve` / `3.02x` Node.js** |
-| **`slice serve` (Tier-1 WinterTC, `--workers=8`)** | **`174,511 req/s`** | **`5.73 us/req`** | **`91.7 ms`** | **`1.66x` faster than `Bun.serve` / `2.80x` Node.js** |
-| **`Deno.serve` (`v2.9.8`, V8, No Per-Req Sandbox)** | `111,449 req/s` | `8.97 us/req` | `143.6 ms` | `1.06x` vs Bun |
-| **`Bun.serve` (`v1.4.5`, JSC, No Per-Req Sandbox)** | `105,211 req/s` | `9.50 us/req` | `152.1 ms` | `1.00x` (Baseline) |
-| **`Node.js http.createServer` (`v26.14.0`, V8)** | `62,409 req/s` | `16.02 us/req` | `256.4 ms` | `0.59x` vs Bun |
+| **`slice serve` (Tier-0 CAS, `--workers=8`)** | **`190,079 req/s`** | **`5.26 us/req`** | **`84.2 ms`** | **`2.31x` faster than `Bun.serve` / `3.43x` Node.js** |
+| **`slice serve` (Tier-1 WinterTC, `--workers=8`)** | **`144,383 req/s`** | **`6.93 us/req`** | **`110.8 ms`** | **`1.75x` faster than `Bun.serve` / `2.61x` Node.js** |
+| **`Deno.serve` (`v2.9.8`, V8, No Per-Req Sandbox)** | `95,084 req/s` | `10.52 us/req` | `168.3 ms` | `1.15x` vs Bun |
+| **`Bun.serve` (`v1.4.5`, JSC, No Per-Req Sandbox)** | `82,371 req/s` | `12.14 us/req` | `194.2 ms` | `1.00x` (Baseline) |
+| **`Node.js http.createServer` (`v26.14.0`, V8)** | `55,382 req/s` | `18.06 us/req` | `288.9 ms` | `0.67x` vs Bun |
 
 ---
 
@@ -43,39 +43,39 @@ Across all **33 real-world multi-file TypeScript applications, framework suites,
 
 | # | Workload (`tests/apps/`, `tests/frameworks/`, `tests/case_studies/`) | Slice Cold `.cas` (`SLICEBC\x01`) | Slice Standalone Bin (`SLICEBC\x01`) | Slice Warm (`--warm`) | Previous `.cas` (`Delta`) | Bun `v1.4.5` | Deno `v2.9.8` | Node.js `v26.14.0` | Slice Speedup vs Bun / Node.js |
 | :- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **01** | `01-fintech-checkout` (Multi-File TS + SHA-256) | **`5.555 ms`** (`5.02 ms` Min) | **`6.390 ms`** | **`0.777 ms`** | `5.574 ms` (`-0.3%`) | `14.775 ms` | `35.939 ms` | `60.964 ms` | **`2.66x Bun` (`19.02x` Warm) / `10.97x Node`** |
-| **02** | `02-npm-ecosystem-suite` (`semver` + `ms` + `ini`) | **`11.802 ms`** (`10.75 ms` Min) | **`16.542 ms`** | **`3.547 ms`** | `12.179 ms` (`-3.1%`) | `22.945 ms` | `55.626 ms` | `73.375 ms` | **`1.94x Bun` (`6.47x` Warm) / `6.22x Node`** |
-| **03** | `03-disk-io-log-pipeline` (10 JSONL Shards Disk I/O) | **`6.370 ms`** (`6.06 ms` Min) | **`6.616 ms`** | **`1.098 ms`** | `6.121 ms` (`4.1%`) | `16.122 ms` | `44.158 ms` | `62.920 ms` | **`2.53x Bun` (`14.68x` Warm) / `9.88x Node`** |
-| **04** | `04-edge-api-gateway` (`fast-querystring` + `ms`) | **`6.679 ms`** (`6.02 ms` Min) | **`7.177 ms`** | **`1.412 ms`** | `6.375 ms` (`4.8%`) | `16.596 ms` | `46.594 ms` | `63.495 ms` | **`2.48x Bun` (`11.75x` Warm) / `9.51x Node`** |
-| **05** | `05-jwt-oauth-session-guard` (`cookie` + `ms` + HMAC) | **`9.602 ms`** (`8.91 ms` Min) | **`9.807 ms`** | **`4.373 ms`** | `8.997 ms` (`6.7%`) | `15.897 ms` | `45.219 ms` | `63.510 ms` | **`1.66x Bun` (`3.64x` Warm) / `6.61x Node`** |
-| **06** | `06-telemetry-metrics-pipeline` (`bytes` + `flatted` + WAL) | **`12.736 ms`** (`10.46 ms` Min) | **`11.648 ms`** | **`5.053 ms`** | `13.249 ms` (`-3.9%`) | `18.172 ms` | `49.956 ms` | `68.391 ms` | **`1.56x Bun` (`3.60x` Warm) / `5.87x Node`** |
-| **07** | `07-graphql-ast-validator` (`dlv` + `dset` + AST Cost) | **`8.200 ms`** (`7.44 ms` Min) | **`8.487 ms`** | **`4.065 ms`** | `8.431 ms` (`-2.7%`) | `14.476 ms` | `40.917 ms` | `62.011 ms` | **`1.77x Bun` (`3.56x` Warm) / `7.56x Node`** |
-| **08** | `08-event-driven-state-journal` (`mitt` + `ms` + JSONL Replay) | **`6.484 ms`** (`6.06 ms` Min) | **`6.890 ms`** | **`1.126 ms`** | `6.574 ms` (`-1.4%`) | `17.971 ms` | `48.096 ms` | `65.088 ms` | **`2.77x Bun` (`15.96x` Warm) / `10.04x Node`** |
-| **09** | `09-wintertc-web-router` (`Request` + `Response` + `URL`, 80 reqs) | **`13.226 ms`** (`12.41 ms` Min) | **`14.013 ms`** | **`7.008 ms`** | `13.459 ms` (`-1.7%`) | `16.955 ms` | `48.780 ms` | `91.243 ms` | **`1.28x Bun` (`2.42x` Warm) / `6.90x Node`** |
-| **10** | `10-fullstack-bff-microservice` (`cookie` + `dlv` + `ms` + `ETag`, 60 reqs) | **`11.008 ms`** (`9.79 ms` Min) | **`10.894 ms`** | **`3.902 ms`** | `11.700 ms` (`-5.9%`) | `16.073 ms` | `50.078 ms` | `93.465 ms` | **`1.48x Bun` (`4.12x` Warm) / `8.58x Node`** |
-| **11** | `11-static-asset-cdn-edge` (`bytes` + `ms` + `ETag` `304`, 80 reqs) | **`9.398 ms`** (`8.46 ms` Min) | **`9.351 ms`** | **`3.347 ms`** | `9.381 ms` (`0.2%`) | `15.168 ms` | `50.979 ms` | `93.218 ms` | **`1.62x Bun` (`4.53x` Warm) / `9.97x Node`** |
-| **12** | `12-ai-sse-token-streamer` (`mitt` + `ms` + SSE + DLP, 320 frames) | **`14.281 ms`** (`13.39 ms` Min) | **`14.746 ms`** | **`7.005 ms`** | `13.241 ms` (`7.9%`) | `20.294 ms` | `51.596 ms` | `93.119 ms` | **`1.42x Bun` (`2.90x` Warm) / `6.52x Node`** |
-| **13** | `13-webhook-orchestrator-ssrf` (`fast-querystring` + `ms` + Live `fetch`) | **`10.365 ms`** (`9.53 ms` Min) | **`11.035 ms`** | **`3.215 ms`** | `11.462 ms` (`-9.6%`) | `22.026 ms` | `53.605 ms` | `119.363 ms` | **`2.13x Bun` (`6.85x` Warm) / `11.52x Node`** |
-| **14** | `14-federated-api-mesh-dlp` (`bytes` + `dlv` + `dset` + Live `fetch`) | **`13.272 ms`** (`12.44 ms` Min) | **`14.042 ms`** | **`7.134 ms`** | `14.026 ms` (`-5.4%`) | `22.715 ms` | `55.718 ms` | `111.194 ms` | **`1.71x Bun` (`3.18x` Warm) / `8.38x Node`** |
-| **15** | `15-time-travel-test-suite` (`semver` + `ms` + `dlv` + `dset` + 24 Rollbacks) | **`11.955 ms`** (`11.37 ms` Min) | **`12.154 ms`** | **`4.037 ms`** | `11.968 ms` (`-0.1%`) | `26.921 ms` | `70.597 ms` | `88.476 ms` | **`2.25x Bun` (`6.67x` Warm) / `7.40x Node`** |
-| **16** | `16-dotenv-dlp-config-vault` (`ini` + `cookie` + `bytes` + `.env` Auto-DLP) | **`6.993 ms`** (`6.53 ms` Min) | **`7.698 ms`** | **`1.244 ms`** | `6.779 ms` (`3.2%`) | `16.023 ms` | `48.142 ms` | `67.999 ms` | **`2.29x Bun` (`12.88x` Warm) / `9.72x Node`** |
-| **17** | `17-zero-trust-redirect-keepalive-mesh` (Keep-Alive/307/SSRF/DLP) | **`14.082 ms`** (`13.08 ms` Min) | **`14.366 ms`** | **`6.190 ms`** | `13.258 ms` (`6.2%`) | `24.864 ms` | `59.324 ms` | `120.408 ms` | **`1.77x Bun` (`4.02x` Warm) / `8.55x Node`** |
-| **18** | `18-async-event-loop-fanout-scheduler` (Timer Wheel/`Promise.all`/`AbortSignal`) | **`30.758 ms`** (`28.34 ms` Min) | **`30.887 ms`** | **`17.381 ms`** | `30.063 ms` (`2.3%`) | `38.276 ms` | `74.281 ms` | `81.143 ms` | **`1.24x Bun` (`2.20x` Warm) / `2.64x Node`** |
-| **19** | `19-wintertc-webcrypto-streams-edge` (WebCrypto/Streams/FormData/Clone) | **`8.831 ms`** (`8.37 ms` Min) | **`9.454 ms`** | **`1.503 ms`** | `8.787 ms` (`0.5%`) | `16.650 ms` | `48.243 ms` | `90.914 ms` | **`1.89x Bun` (`11.08x` Warm) / `10.29x Node`** |
-| **20** | `20-node-compat-and-edge-router` (`Uint8Array` `Buffer`/Node Core/AST Bundler) | **`9.216 ms`** (`8.66 ms` Min) | **`10.863 ms`** | **`0.443 ms`** | `9.472 ms` (`-2.7%`) | `24.639 ms` | `54.679 ms` | `75.893 ms` | **`2.67x Bun` (`55.62x` Warm) / `8.23x Node`** |
-| **21** | `21-websocket-realtime-and-security-guard` (RFC 6455 `WebSocket` + 5-Ring Guard) | **`9.508 ms`** (`9.09 ms` Min) | **`9.804 ms`** | **`2.268 ms`** | `9.424 ms` (`0.9%`) | `21.754 ms` | `55.309 ms` | `119.827 ms` | **`2.29x Bun` (`9.59x` Warm) / `12.60x Node`** |
-| **22** | `22-worker-threads-and-raw-sockets` (3 Worker Threads + TCP/UDP + 5-Ring Sec) | **`34.724 ms`** (`32.58 ms` Min) | **`33.966 ms`** | **`15.902 ms`** | `35.496 ms` (`-2.2%`) | `58.834 ms` | `114.503 ms` | `109.102 ms` | **`1.73x Bun` (`3.70x` Warm) / `3.21x Node`** |
-| **23** | `23-wasm-crypto-and-simd-kernel` (Pure-Rust `WebAssembly` + 5-Ring WASM Sec) | **`14.180 ms`** (`13.48 ms` Min) | **`15.020 ms`** | **`1.465 ms`** | `14.049 ms` (`0.9%`) | `22.526 ms` | `40.656 ms` | `62.317 ms` | **`1.59x Bun` (`15.38x` Warm) / `4.39x Node`** |
-| **24** | `24-tsx-ssr-and-wasm-edge-pipeline` (`WebAssembly` SLA Scorer + SSR Pipeline) | **`7.818 ms`** (`6.80 ms` Min) | **`7.605 ms`** | **`1.443 ms`** | `7.280 ms` (`7.4%`) | `19.852 ms` | `44.436 ms` | `66.065 ms` | **`2.61x Bun` (`13.76x` Warm) / `8.69x Node`** |
-| **FW-01** | `FW-01: frameworks/01-hono-edge-microservice` (`hono@4.6.20` + `hono/cookie` + `ms`) | **`19.983 ms`** (`17.20 ms` Min) | **`20.193 ms`** | **`5.189 ms`** | `17.601 ms` (`13.5%`) | `21.394 ms` | `53.137 ms` | `95.739 ms` | **`1.07x Bun` (`4.12x` Warm) / `4.79x Node`** |
-| **FW-02** | `FW-02: frameworks/02-itty-router-unjs-nitro-stack` (`itty-router` + UnJS) | **`16.333 ms`** (`15.52 ms` Min) | **`16.458 ms`** | **`13.093 ms`** | `17.038 ms` (`-4.1%`) | `19.930 ms` | `47.839 ms` | `104.545 ms` | **`1.22x Bun` (`1.52x` Warm) / `6.40x Node`** |
-| **FW-03** | `FW-03: frameworks/03-node-http-express-compat` (`node:http` + `node:stream` Express/Polka) | **`14.580 ms`** (`13.58 ms` Min) | **`15.321 ms`** | **`0.994 ms`** | `14.030 ms` (`3.9%`) | `36.719 ms` | `51.325 ms` | `83.547 ms` | **`2.52x Bun` (`36.94x` Warm) / `5.73x Node`** |
-| **FW-04** | `FW-04: frameworks/04-sveltekit-edge-ssr` (`@sveltejs/kit@3.1.1` + `svelte@5.57.3` + `devalue@6.0.3`) | **`29.723 ms`** (`28.61 ms` Min) | **`30.238 ms`** | **`13.579 ms`** | `32.013 ms` (`-7.2%`) | `49.001 ms` | `69.825 ms` | `112.797 ms` | **`1.65x Bun` (`3.61x` Warm) / `3.79x Node`** |
-| **CS-01** | `CS-01: case_studies/01-tot-autonomous-sre-agent` (20 ToT Sandboxes) | **`28.182 ms`** (`27.25 ms` Min) | **`30.796 ms`** | **`12.770 ms`** | `28.562 ms` (`-1.3%`) | `29.127 ms` | `72.062 ms` | `90.423 ms` | **`1.03x Bun` (`2.28x` Warm) / `3.21x Node`** |
-| **CS-02** | `CS-02: case_studies/02-mcp-code-mode-orchestrator` (`-98.4%` Tokens) | **`16.344 ms`** (`15.86 ms` Min) | **`17.141 ms`** | **`2.216 ms`** | `16.418 ms` (`-0.5%`) | `19.726 ms` | `43.157 ms` | `64.795 ms` | **`1.21x Bun` (`8.90x` Warm) / `3.96x Node`** |
-| **CS-03** | `CS-03: case_studies/03-multi-tenant-saas-plugin-mesh` (12 Tenants + Hot-Swap) | **`12.192 ms`** (`11.55 ms` Min) | **`12.755 ms`** | **`5.169 ms`** | `13.875 ms` (`-12.1%`) | `17.858 ms` | `51.621 ms` | `86.840 ms` | **`1.46x Bun` (`3.45x` Warm) / `7.12x Node`** |
-| **CS-04** | `CS-04: case_studies/04-wasm-zero-trust-cdr-pipeline` (Wasm SimHash CDR) | **`14.798 ms`** (`14.10 ms` Min) | **`19.921 ms`** | **`2.121 ms`** | `15.743 ms` (`-6.0%`) | `21.504 ms` | `47.927 ms` | `72.410 ms` | **`1.45x Bun` (`10.14x` Warm) / `4.89x Node`** |
-| **CS-05** | `CS-05: case_studies/05-time-travel-chaos-fuzzer-payments` (48 Payment Sagas) | **`9.404 ms`** (`8.73 ms` Min) | **`9.815 ms`** | **`2.712 ms`** | `8.814 ms` (`6.7%`) | `21.513 ms` | `67.041 ms` | `89.945 ms` | **`2.29x Bun` (`7.93x` Warm) / `9.56x Node`** |
+| **01** | `01-fintech-checkout` (Multi-File TS + SHA-256) | **`5.423 ms`** (`4.92 ms` Min) | **`6.127 ms`** | **`0.856 ms`** | `5.555 ms` (`-2.4%`) | `14.881 ms` | `37.140 ms` | `60.574 ms` | **`2.74x Bun` (`17.38x` Warm) / `11.17x Node`** |
+| **02** | `02-npm-ecosystem-suite` (`semver` + `ms` + `ini`) | **`12.428 ms`** (`11.16 ms` Min) | **`12.608 ms`** | **`3.310 ms`** | `11.802 ms` (`5.3%`) | `25.369 ms` | `58.728 ms` | `93.314 ms` | **`2.04x Bun` (`7.66x` Warm) / `7.51x Node`** |
+| **03** | `03-disk-io-log-pipeline` (10 JSONL Shards Disk I/O) | **`7.535 ms`** (`6.19 ms` Min) | **`7.123 ms`** | **`1.174 ms`** | `6.370 ms` (`18.3%`) | `25.272 ms` | `46.152 ms` | `66.081 ms` | **`3.55x Bun` (`21.53x` Warm) / `9.28x Node`** |
+| **04** | `04-edge-api-gateway` (`fast-querystring` + `ms`) | **`6.562 ms`** (`6.07 ms` Min) | **`6.990 ms`** | **`1.358 ms`** | `6.679 ms` (`-1.8%`) | `16.545 ms` | `45.937 ms` | `64.173 ms` | **`2.52x Bun` (`12.18x` Warm) / `9.78x Node`** |
+| **05** | `05-jwt-oauth-session-guard` (`cookie` + `ms` + HMAC) | **`9.626 ms`** (`8.68 ms` Min) | **`10.203 ms`** | **`4.489 ms`** | `9.602 ms` (`0.2%`) | `16.703 ms` | `48.887 ms` | `65.094 ms` | **`1.74x Bun` (`3.72x` Warm) / `6.76x Node`** |
+| **06** | `06-telemetry-metrics-pipeline` (`bytes` + `flatted` + WAL) | **`11.847 ms`** (`10.66 ms` Min) | **`13.717 ms`** | **`4.802 ms`** | `12.736 ms` (`-7.0%`) | `18.650 ms` | `46.478 ms` | `66.095 ms` | **`1.57x Bun` (`3.88x` Warm) / `5.58x Node`** |
+| **07** | `07-graphql-ast-validator` (`dlv` + `dset` + AST Cost) | **`7.917 ms`** (`7.52 ms` Min) | **`8.432 ms`** | **`3.591 ms`** | `8.200 ms` (`-3.5%`) | `14.713 ms` | `41.897 ms` | `63.471 ms` | **`1.86x Bun` (`4.10x` Warm) / `8.02x Node`** |
+| **08** | `08-event-driven-state-journal` (`mitt` + `ms` + JSONL Replay) | **`6.460 ms`** (`6.05 ms` Min) | **`6.995 ms`** | **`1.164 ms`** | `6.484 ms` (`-0.4%`) | `18.127 ms` | `51.750 ms` | `69.617 ms` | **`2.81x Bun` (`15.57x` Warm) / `10.78x Node`** |
+| **09** | `09-wintertc-web-router` (`Request` + `Response` + `URL`, 80 reqs) | **`13.449 ms`** (`12.72 ms` Min) | **`13.864 ms`** | **`7.519 ms`** | `13.226 ms` (`1.7%`) | `14.967 ms` | `49.476 ms` | `88.192 ms` | **`1.11x Bun` (`1.99x` Warm) / `6.56x Node`** |
+| **10** | `10-fullstack-bff-microservice` (`cookie` + `dlv` + `ms` + `ETag`, 60 reqs) | **`10.612 ms`** (`9.59 ms` Min) | **`10.732 ms`** | **`3.721 ms`** | `11.008 ms` (`-3.6%`) | `18.850 ms` | `57.786 ms` | `103.862 ms` | **`1.78x Bun` (`5.07x` Warm) / `9.79x Node`** |
+| **11** | `11-static-asset-cdn-edge` (`bytes` + `ms` + `ETag` `304`, 80 reqs) | **`11.782 ms`** (`9.66 ms` Min) | **`10.700 ms`** | **`3.027 ms`** | `9.398 ms` (`25.4%`) | `19.832 ms` | `63.308 ms` | `92.135 ms` | **`1.85x Bun` (`6.55x` Warm) / `8.61x Node`** |
+| **12** | `12-ai-sse-token-streamer` (`mitt` + `ms` + SSE + DLP, 320 frames) | **`13.506 ms`** (`12.74 ms` Min) | **`14.068 ms`** | **`6.688 ms`** | `14.281 ms` (`-5.4%`) | `17.511 ms` | `62.286 ms` | `99.024 ms` | **`1.30x Bun` (`2.62x` Warm) / `7.33x Node`** |
+| **13** | `13-webhook-orchestrator-ssrf` (`fast-querystring` + `ms` + Live `fetch`) | **`10.911 ms`** (`9.66 ms` Min) | **`10.707 ms`** | **`4.035 ms`** | `10.365 ms` (`5.3%`) | `21.177 ms` | `52.697 ms` | `110.388 ms` | **`1.98x Bun` (`5.25x` Warm) / `10.31x Node`** |
+| **14** | `14-federated-api-mesh-dlp` (`bytes` + `dlv` + `dset` + Live `fetch`) | **`13.135 ms`** (`12.18 ms` Min) | **`13.499 ms`** | **`6.937 ms`** | `13.272 ms` (`-1.0%`) | `22.692 ms` | `54.029 ms` | `113.162 ms` | **`1.73x Bun` (`3.27x` Warm) / `8.62x Node`** |
+| **15** | `15-time-travel-test-suite` (`semver` + `ms` + `dlv` + `dset` + 24 Rollbacks) | **`11.970 ms`** (`11.14 ms` Min) | **`12.241 ms`** | **`3.495 ms`** | `11.955 ms` (`0.1%`) | `26.736 ms` | `74.483 ms` | `85.102 ms` | **`2.23x Bun` (`7.65x` Warm) / `7.11x Node`** |
+| **16** | `16-dotenv-dlp-config-vault` (`ini` + `cookie` + `bytes` + `.env` Auto-DLP) | **`6.747 ms`** (`6.26 ms` Min) | **`7.193 ms`** | **`1.276 ms`** | `6.993 ms` (`-3.5%`) | `15.833 ms` | `46.852 ms` | `66.944 ms` | **`2.35x Bun` (`12.41x` Warm) / `9.92x Node`** |
+| **17** | `17-zero-trust-redirect-keepalive-mesh` (Keep-Alive/307/SSRF/DLP) | **`13.464 ms`** (`12.54 ms` Min) | **`13.705 ms`** | **`5.932 ms`** | `14.082 ms` (`-4.4%`) | `24.281 ms` | `65.498 ms` | `139.942 ms` | **`1.80x Bun` (`4.09x` Warm) / `10.39x Node`** |
+| **18** | `18-async-event-loop-fanout-scheduler` (Timer Wheel/`Promise.all`/`AbortSignal`) | **`32.103 ms`** (`30.41 ms` Min) | **`31.743 ms`** | **`17.512 ms`** | `30.758 ms` (`4.4%`) | `37.549 ms` | `79.233 ms` | `91.596 ms` | **`1.18x Bun` (`2.14x` Warm) / `2.89x Node`** |
+| **19** | `19-wintertc-webcrypto-streams-edge` (WebCrypto/Streams/FormData/Clone) | **`9.214 ms`** (`8.43 ms` Min) | **`9.373 ms`** | **`1.428 ms`** | `8.831 ms` (`4.3%`) | `15.202 ms` | `46.919 ms` | `89.680 ms` | **`1.65x Bun` (`10.65x` Warm) / `9.73x Node`** |
+| **20** | `20-node-compat-and-edge-router` (`Uint8Array` `Buffer`/Node Core/AST Bundler) | **`11.183 ms`** (`9.19 ms` Min) | **`11.426 ms`** | **`0.439 ms`** | `9.216 ms` (`21.3%`) | `24.761 ms` | `54.973 ms` | `78.865 ms` | **`2.21x Bun` (`56.40x` Warm) / `7.05x Node`** |
+| **21** | `21-websocket-realtime-and-security-guard` (RFC 6455 `WebSocket` + 5-Ring Guard) | **`9.603 ms`** (`9.06 ms` Min) | **`10.241 ms`** | **`1.952 ms`** | `9.508 ms` (`1.0%`) | `20.999 ms` | `51.810 ms` | `123.415 ms` | **`2.19x Bun` (`10.76x` Warm) / `12.85x Node`** |
+| **22** | `22-worker-threads-and-raw-sockets` (3 Worker Threads + TCP/UDP + 5-Ring Sec) | **`34.697 ms`** (`32.64 ms` Min) | **`35.970 ms`** | **`16.252 ms`** | `34.724 ms` (`-0.1%`) | `62.956 ms` | `114.155 ms` | `105.684 ms` | **`1.81x Bun` (`3.87x` Warm) / `3.05x Node`** |
+| **23** | `23-wasm-crypto-and-simd-kernel` (Pure-Rust `WebAssembly` + 5-Ring WASM Sec) | **`14.466 ms`** (`13.51 ms` Min) | **`14.534 ms`** | **`1.509 ms`** | `14.180 ms` (`2.0%`) | `23.025 ms` | `64.392 ms` | `64.433 ms` | **`1.59x Bun` (`15.26x` Warm) / `4.45x Node`** |
+| **24** | `24-tsx-ssr-and-wasm-edge-pipeline` (`WebAssembly` SLA Scorer + SSR Pipeline) | **`7.626 ms`** (`6.66 ms` Min) | **`7.946 ms`** | **`1.396 ms`** | `7.818 ms` (`-2.5%`) | `20.985 ms` | `56.203 ms` | `67.657 ms` | **`2.75x Bun` (`15.03x` Warm) / `8.87x Node`** |
+| **FW-01** | `FW-01: frameworks/01-hono-edge-microservice` (`hono@4.6.20` + `hono/cookie` + `ms`) | **`18.154 ms`** (`17.16 ms` Min) | **`18.517 ms`** | **`4.994 ms`** | `19.983 ms` (`-9.2%`) | `23.718 ms` | `58.564 ms` | `93.994 ms` | **`1.31x Bun` (`4.75x` Warm) / `5.18x Node`** |
+| **FW-02** | `FW-02: frameworks/02-itty-router-unjs-nitro-stack` (`itty-router` + UnJS) | **`15.742 ms`** (`15.15 ms` Min) | **`16.184 ms`** | **`8.804 ms`** | `16.333 ms` (`-3.6%`) | `19.941 ms` | `45.728 ms` | `87.816 ms` | **`1.27x Bun` (`2.26x` Warm) / `5.58x Node`** |
+| **FW-03** | `FW-03: frameworks/03-node-http-express-compat` (`node:http` + `node:stream` Express/Polka) | **`13.910 ms`** (`13.37 ms` Min) | **`14.664 ms`** | **`0.925 ms`** | `14.580 ms` (`-4.6%`) | `37.911 ms` | `52.502 ms` | `84.886 ms` | **`2.73x Bun` (`40.98x` Warm) / `6.10x Node`** |
+| **FW-04** | `FW-04: frameworks/04-sveltekit-edge-ssr` (`@sveltejs/kit@3.1.1` + `svelte@5.57.3` + `devalue@6.0.3`) | **`29.600 ms`** (`28.45 ms` Min) | **`31.352 ms`** | **`13.902 ms`** | `29.723 ms` (`-0.4%`) | `46.971 ms` | `73.612 ms` | `118.946 ms` | **`1.59x Bun` (`3.38x` Warm) / `4.02x Node`** |
+| **CS-01** | `CS-01: case_studies/01-tot-autonomous-sre-agent` (20 ToT Sandboxes) | **`29.945 ms`** (`28.34 ms` Min) | **`31.047 ms`** | **`11.921 ms`** | `28.182 ms` (`6.3%`) | `32.614 ms` | `73.503 ms` | `90.044 ms` | **`1.09x Bun` (`2.74x` Warm) / `3.01x Node`** |
+| **CS-02** | `CS-02: case_studies/02-mcp-code-mode-orchestrator` (`-98.4%` Tokens) | **`16.467 ms`** (`15.94 ms` Min) | **`17.422 ms`** | **`1.998 ms`** | `16.344 ms` (`0.8%`) | `17.327 ms` | `45.401 ms` | `64.672 ms` | **`1.05x Bun` (`8.67x` Warm) / `3.93x Node`** |
+| **CS-03** | `CS-03: case_studies/03-multi-tenant-saas-plugin-mesh` (12 Tenants + Hot-Swap) | **`12.349 ms`** (`11.65 ms` Min) | **`13.418 ms`** | **`4.616 ms`** | `12.192 ms` (`1.3%`) | `18.314 ms` | `48.813 ms` | `86.370 ms` | **`1.48x Bun` (`3.97x` Warm) / `6.99x Node`** |
+| **CS-04** | `CS-04: case_studies/04-wasm-zero-trust-cdr-pipeline` (Wasm SimHash CDR) | **`14.701 ms`** (`14.04 ms` Min) | **`15.563 ms`** | **`2.349 ms`** | `14.798 ms` (`-0.7%`) | `20.491 ms` | `45.179 ms` | `66.578 ms` | **`1.39x Bun` (`8.72x` Warm) / `4.53x Node`** |
+| **CS-05** | `CS-05: case_studies/05-time-travel-chaos-fuzzer-payments` (48 Payment Sagas) | **`9.143 ms`** (`8.13 ms` Min) | **`9.450 ms`** | **`2.482 ms`** | `9.404 ms` (`-2.8%`) | `23.152 ms` | `65.662 ms` | `94.966 ms` | **`2.53x Bun` (`9.33x` Warm) / `10.39x Node`** |
 
 ---
 
@@ -83,21 +83,21 @@ Across all **33 real-world multi-file TypeScript applications, framework suites,
 
 | Workload | Slice (`SLICEBC\x01` Default) | Bun (`v1.4.5`) | Deno (`v2.9.8`) | Node.js (`v26.14.0`) | Slice Memory Advantage |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **App 2: NPM semver+ms+ini** | **14,080 KB (13.75 MB)** | 38,656 KB (37.75 MB) | 47,068 KB (45.96 MB) | 71,340 KB (69.67 MB) | **5.07x less than Node / 2.75x less than Bun** |
-| **App 6: Telemetry + Flatted** | **14,976 KB (14.63 MB)** | 39,936 KB (39.00 MB) | 50,976 KB (49.78 MB) | 72,676 KB (70.97 MB) | **4.85x less than Node / 2.67x less than Bun** |
-| **App 21: RFC 6455 WS + Sec** | **15,232 KB (14.88 MB)** | 37,748 KB (36.86 MB) | 51,072 KB (49.88 MB) | 94,168 KB (91.96 MB) | **6.18x less than Node / 2.48x less than Bun** |
-| **App 22: Workers + Sockets** | **23,936 KB (23.38 MB)** | 47,952 KB (46.83 MB) | 63,728 KB (62.23 MB) | 92,736 KB (90.56 MB) | **3.87x less than Node / 2.00x less than Bun** |
-| **App 23: Pure-Rust WASM** | **19,328 KB (18.88 MB)** | 37,760 KB (36.88 MB) | 49,176 KB (48.02 MB) | 78,856 KB (77.01 MB) | **4.08x less than Node / 1.95x less than Bun** |
-| **FW 1: Hono v4 Microservice** | **17,792 KB (17.38 MB)** | 40,448 KB (39.50 MB) | 50,148 KB (48.97 MB) | 83,468 KB (81.51 MB) | **4.69x less than Node / 2.27x less than Bun** |
-| **FW 2: itty-router + UnJS** | **15,232 KB (14.88 MB)** | 40,832 KB (39.88 MB) | 48,628 KB (47.49 MB) | 81,808 KB (79.89 MB) | **5.37x less than Node / 2.68x less than Bun** |
-| **App 24: WASM + SSR** | **14,848 KB (14.50 MB)** | 39,936 KB (39.00 MB) | 48,728 KB (47.59 MB) | 80,132 KB (78.25 MB) | **5.40x less than Node / 2.69x less than Bun** |
-| **FW 3: Express node:http** | **15,744 KB (15.38 MB)** | 41,600 KB (40.63 MB) | 46,960 KB (45.86 MB) | 80,832 KB (78.94 MB) | **5.13x less than Node / 2.64x less than Bun** |
-| **01-tot-autonomous-sre-agent** | **21,504 KB (21.00 MB)** | 41,856 KB (40.88 MB) | 52,648 KB (51.41 MB) | 82,700 KB (80.76 MB) | **3.85x less than Node / 1.95x less than Bun** |
-| **02-mcp-code-mode-orchestrator** | **18,688 KB (18.25 MB)** | 37,120 KB (36.25 MB) | 47,124 KB (46.02 MB) | 80,776 KB (78.88 MB) | **4.32x less than Node / 1.99x less than Bun** |
-| **03-multi-tenant-saas-plugin-mesh** | **15,744 KB (15.38 MB)** | 37,632 KB (36.75 MB) | 49,896 KB (48.73 MB) | 87,616 KB (85.56 MB) | **5.57x less than Node / 2.39x less than Bun** |
-| **04-wasm-zero-trust-cdr-pipeline** | **19,968 KB (19.50 MB)** | 39,168 KB (38.25 MB) | 50,104 KB (48.93 MB) | 78,160 KB (76.33 MB) | **3.91x less than Node / 1.96x less than Bun** |
-| **05-time-travel-chaos-fuzzer-payments** | **14,592 KB (14.25 MB)** | 38,628 KB (37.72 MB) | 49,268 KB (48.11 MB) | 79,968 KB (78.09 MB) | **5.48x less than Node / 2.65x less than Bun** |
-| **FW 4: SvelteKit 3 + Svelte 5** | **22,912 KB (22.38 MB)** | 50,304 KB (49.13 MB) | 56,640 KB (55.31 MB) | 86,412 KB (84.39 MB) | **3.77x less than Node / 2.20x less than Bun** |
+| **App 2: NPM semver+ms+ini** | **14,336 KB (14.00 MB)** | 39,040 KB (38.13 MB) | 47,340 KB (46.23 MB) | 71,820 KB (70.14 MB) | **5.01x less than Node / 2.72x less than Bun** |
+| **App 6: Telemetry + Flatted** | **14,464 KB (14.13 MB)** | 40,064 KB (39.13 MB) | 50,560 KB (49.38 MB) | 72,712 KB (71.01 MB) | **5.03x less than Node / 2.77x less than Bun** |
+| **App 21: RFC 6455 WS + Sec** | **15,616 KB (15.25 MB)** | 40,128 KB (39.19 MB) | 50,800 KB (49.61 MB) | 94,212 KB (92.00 MB) | **6.03x less than Node / 2.57x less than Bun** |
+| **App 22: Workers + Sockets** | **23,808 KB (23.25 MB)** | 47,168 KB (46.06 MB) | 63,408 KB (61.92 MB) | 93,200 KB (91.02 MB) | **3.91x less than Node / 1.98x less than Bun** |
+| **App 23: Pure-Rust WASM** | **19,840 KB (19.38 MB)** | 38,400 KB (37.50 MB) | 48,672 KB (47.53 MB) | 79,364 KB (77.50 MB) | **4.00x less than Node / 1.94x less than Bun** |
+| **FW 1: Hono v4 Microservice** | **17,920 KB (17.50 MB)** | 40,444 KB (39.50 MB) | 50,392 KB (49.21 MB) | 83,088 KB (81.14 MB) | **4.64x less than Node / 2.26x less than Bun** |
+| **FW 2: itty-router + UnJS** | **15,232 KB (14.88 MB)** | 40,448 KB (39.50 MB) | 48,748 KB (47.61 MB) | 81,932 KB (80.01 MB) | **5.38x less than Node / 2.66x less than Bun** |
+| **App 24: WASM + SSR** | **14,976 KB (14.63 MB)** | 38,144 KB (37.25 MB) | 48,816 KB (47.67 MB) | 79,856 KB (77.98 MB) | **5.33x less than Node / 2.55x less than Bun** |
+| **FW 3: Express node:http** | **16,000 KB (15.63 MB)** | 41,216 KB (40.25 MB) | 47,324 KB (46.21 MB) | 81,548 KB (79.64 MB) | **5.10x less than Node / 2.58x less than Bun** |
+| **01-tot-autonomous-sre-agent** | **21,760 KB (21.25 MB)** | 41,960 KB (40.98 MB) | 52,724 KB (51.49 MB) | 81,672 KB (79.76 MB) | **3.75x less than Node / 1.93x less than Bun** |
+| **02-mcp-code-mode-orchestrator** | **18,688 KB (18.25 MB)** | 37,376 KB (36.50 MB) | 47,104 KB (46.00 MB) | 78,732 KB (76.89 MB) | **4.21x less than Node / 2.00x less than Bun** |
+| **03-multi-tenant-saas-plugin-mesh** | **15,872 KB (15.50 MB)** | 37,504 KB (36.63 MB) | 50,204 KB (49.03 MB) | 87,436 KB (85.39 MB) | **5.51x less than Node / 2.36x less than Bun** |
+| **04-wasm-zero-trust-cdr-pipeline** | **20,096 KB (19.63 MB)** | 39,168 KB (38.25 MB) | 50,032 KB (48.86 MB) | 78,220 KB (76.39 MB) | **3.89x less than Node / 1.95x less than Bun** |
+| **05-time-travel-chaos-fuzzer-payments** | **14,464 KB (14.13 MB)** | 38,656 KB (37.75 MB) | 49,536 KB (48.38 MB) | 80,268 KB (78.39 MB) | **5.55x less than Node / 2.67x less than Bun** |
+| **FW 4: SvelteKit 3 + Svelte 5** | **23,040 KB (22.50 MB)** | 49,664 KB (48.50 MB) | 56,508 KB (55.18 MB) | 85,264 KB (83.27 MB) | **3.70x less than Node / 2.16x less than Bun** |
 
 ---
 
@@ -105,9 +105,9 @@ Across all **33 real-world multi-file TypeScript applications, framework suites,
 
 | Subsystem / Benchmark | Measured Telemetry | Status |
 | :--- | :--- | :---: |
-| **Sharded `Slice.kv` (`1,001` Get/Set/Incr Ops in Isolate)** | **`613.52 us`** total (`--warm`, `288 B` memory cage) | `PASS` |
+| **Sharded `Slice.kv` (`1,001` Get/Set/Incr Ops in Isolate)** | **`536.92 us`** total (`--warm`, `288 B` memory cage) | `PASS` |
 | **Multi-Tenant `--tenant-dir` Zero-Downtime Hot-Swap** | Live atomic replacement of `tenant-alpha.cas` (`v1 -> v2-hot-swapped`) with isolated `Slice.kv` state | `PASS` |
 | **Deterministic Time-Travel Replay (`--deterministic=20261019`)** | 100% bit-for-bit identical PRNG (`Math.random`) & virtual clock (`Date.now`, `performance.now`) | `PASS` |
-| **Tree-of-Thought AI Agent (`Slice.checkpoint` + 3 `evalSandbox` + `restore`)** | **`54.59 us`** total (`4.21 us` child sandbox) | `PASS` |
+| **Tree-of-Thought AI Agent (`Slice.checkpoint` + 3 `evalSandbox` + `restore`)** | **`73.51 us`** total (`5.56 us` child sandbox) | `PASS` |
 | **Cloud Metadata SSRF (`169.254.169.254`) & Base64 Egress DLP Guard** | `SSRF_METADATA_BLOCKED` & `EGRESS_SECRET_LEAK_BLOCKED` deterministically trapped | `PASS` |
 | **Built-In Model Context Protocol Server (`slice mcp --smoke-test`)** | JSON-RPC 2.0 `initialize`, `tools/list`, `tools/call` verified over `stdio` | `PASS` |
