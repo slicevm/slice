@@ -39,6 +39,23 @@ pub const DEFAULT_LOCAL_MEMORY_KB: usize = 16_384;
 pub const DEFAULT_LOCAL_FUEL: u64 = 25_000_000;
 pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 5_000;
 
+/// Maximum UTF-8 byte length of a schedule JSON `input` string (16 KB).
+pub const MAX_SCHEDULE_INPUT_BYTES: usize = 16 * 1024;
+/// Maximum length of a cron expression (100 chars).
+pub const MAX_SCHEDULE_CRON_LEN: usize = 100;
+
+/// Single cron schedule entry declared under `[cloud.functions.<name>]` (`schedules = [...]`)
+/// or `[cloud.functions.<name>.schedules.<label>]` (#341).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudScheduleConfig {
+    pub cron: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_after: Option<u32>,
+}
+
 /// `[cloud.functions.<name>]` entry.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +75,8 @@ pub struct CloudFunctionConfig {
     pub allow_net: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secrets: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedules: Option<Vec<CloudScheduleConfig>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_inputs: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,6 +188,9 @@ impl CloudManifest {
         let mut seen_sections: BTreeSet<String> = BTreeSet::new();
         let mut seen_keys: BTreeSet<(String, String)> = BTreeSet::new();
         let mut current_section_key = String::new();
+        let mut fn_inline_schedules: BTreeSet<String> = BTreeSet::new();
+        let mut fn_section_schedules: BTreeMap<String, Vec<(String, CloudScheduleConfig, usize)>> =
+            BTreeMap::new();
 
         let lines: Vec<&str> = src.lines().collect();
         let mut idx = 0usize;
@@ -207,6 +229,15 @@ impl CloudManifest {
                         validate_slug_name(&segs[2], "function", file_label, line_no)?;
                         manifest.functions.entry(segs[2].clone()).or_default();
                         CloudSection::Function(segs[2].clone())
+                    }
+                    5 if segs[1] == "functions" && segs[3] == "schedules" => {
+                        validate_slug_name(&segs[2], "function", file_label, line_no)?;
+                        validate_server_name(&segs[4], file_label, line_no)?;
+                        manifest.functions.entry(segs[2].clone()).or_default();
+                        let entries = fn_section_schedules.entry(segs[2].clone()).or_default();
+                        let sched_idx = entries.len();
+                        entries.push((segs[4].clone(), CloudScheduleConfig::default(), line_no));
+                        CloudSection::FunctionSchedule(segs[2].clone(), sched_idx)
                     }
                     3 if segs[1] == "mcp" => {
                         validate_server_name(&segs[2], file_label, line_no)?;
@@ -362,6 +393,20 @@ impl CloudManifest {
                             }
                             f.secrets = Some(names);
                         }
+                        "schedules" => {
+                            let crons = parse_string_array(val, file_label, line_no)?;
+                            let mut parsed_scheds = Vec::with_capacity(crons.len());
+                            for c in crons {
+                                validate_cron_string(&c, file_label, line_no)?;
+                                parsed_scheds.push(CloudScheduleConfig {
+                                    cron: c,
+                                    input: None,
+                                    pause_after: None,
+                                });
+                            }
+                            fn_inline_schedules.insert(fn_name.clone());
+                            f.schedules = Some(parsed_scheds);
+                        }
                         "log_inputs" => f.log_inputs = Some(parse_bool(val, file_label, line_no)?),
                         "smoke_input" => {
                             f.smoke_input = Some(parse_string(val, file_label, line_no)?)
@@ -370,6 +415,50 @@ impl CloudManifest {
                             return Err(CloudError::validation(format!(
                                 "{}:{}: unknown key '{}' in [cloud.functions.{}]",
                                 file_label, line_no, key, fn_name
+                            )));
+                        }
+                    }
+                }
+                CloudSection::FunctionSchedule(fn_name, sched_idx) => {
+                    let entries = fn_section_schedules.get_mut(fn_name).unwrap();
+                    let (label, sched, _) = &mut entries[*sched_idx];
+                    match key {
+                        "cron" => {
+                            let c = parse_string(val, file_label, line_no)?;
+                            validate_cron_string(&c, file_label, line_no)?;
+                            sched.cron = c;
+                        }
+                        "input" => {
+                            let raw_json = parse_string(val, file_label, line_no)?;
+                            if raw_json.len() > MAX_SCHEDULE_INPUT_BYTES {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: schedule 'input' exceeds maximum size of {} bytes",
+                                    file_label, line_no, MAX_SCHEDULE_INPUT_BYTES
+                                )));
+                            }
+                            let parsed: serde_json::Value = serde_json::from_str(&raw_json)
+                                .map_err(|e| {
+                                    CloudError::validation(format!(
+                                        "{}:{}: invalid JSON in schedule 'input': {}",
+                                        file_label, line_no, e
+                                    ))
+                                })?;
+                            sched.input = Some(parsed);
+                        }
+                        "pause_after" => {
+                            let n = parse_u64(val, file_label, line_no)?;
+                            if n > 100 {
+                                return Err(CloudError::validation(format!(
+                                    "{}:{}: 'pause_after' ({}) out of range (0..=100)",
+                                    file_label, line_no, n
+                                )));
+                            }
+                            sched.pause_after = Some(n as u32);
+                        }
+                        _ => {
+                            return Err(CloudError::validation(format!(
+                                "{}:{}: unknown key '{}' in [cloud.functions.{}.schedules.{}]",
+                                file_label, line_no, key, fn_name, label
                             )));
                         }
                     }
@@ -489,6 +578,29 @@ impl CloudManifest {
             }
         }
 
+        // Cross-field validation: schedule forms must not conflict, and every schedule section must have `cron`.
+        for (fn_name, entries) in fn_section_schedules {
+            if fn_inline_schedules.contains(&fn_name) {
+                return Err(CloudError::validation(format!(
+                    "{}: function '{}' cannot use both inline 'schedules = [...]' and '[cloud.functions.{}.schedules.*]' sections",
+                    file_label, fn_name, fn_name
+                )));
+            }
+            let mut out = Vec::with_capacity(entries.len());
+            for (label, cfg, decl_line) in entries {
+                if cfg.cron.trim().is_empty() {
+                    return Err(CloudError::validation(format!(
+                        "{}:{}: [cloud.functions.{}.schedules.{}] is missing required key 'cron'",
+                        file_label, decl_line, fn_name, label
+                    )));
+                }
+                out.push(cfg);
+            }
+            if let Some(f) = manifest.functions.get_mut(&fn_name) {
+                f.schedules = Some(out);
+            }
+        }
+
         // Cross-field validation: every function must specify a non-empty `entry`.
         for (name, f) in &manifest.functions {
             if f.entry.trim().is_empty() {
@@ -530,6 +642,23 @@ impl CloudManifest {
                 .unwrap_or(serde_json::Value::Null);
             obj.insert("schema".to_string(), schema_val);
             obj.insert("settings".to_string(), f.to_settings_json());
+            if let Some(schedules) = &f.schedules {
+                let arr: Vec<serde_json::Value> = schedules
+                    .iter()
+                    .map(|s| {
+                        let mut m = serde_json::Map::new();
+                        m.insert("cron".to_string(), json!(s.cron));
+                        if let Some(ref inp) = s.input {
+                            m.insert("input".to_string(), inp.clone());
+                        }
+                        if let Some(pa) = s.pause_after {
+                            m.insert("pauseAfter".to_string(), json!(pa));
+                        }
+                        serde_json::Value::Object(m)
+                    })
+                    .collect();
+                obj.insert("schedules".to_string(), serde_json::Value::Array(arr));
+            }
             fns_map.insert(name.clone(), serde_json::Value::Object(obj));
         }
 
@@ -584,9 +713,27 @@ impl CloudManifest {
 enum CloudSection {
     Root,
     Function(String),
+    FunctionSchedule(String, usize),
     Secret(String),
     McpServer(String),
     McpTool(String, String),
+}
+
+fn validate_cron_string(cron: &str, file_label: &str, line_no: usize) -> Result<(), CloudError> {
+    let trimmed = cron.trim();
+    if trimmed.is_empty() {
+        return Err(CloudError::validation(format!(
+            "{}:{}: schedule 'cron' must not be empty",
+            file_label, line_no
+        )));
+    }
+    if trimmed.len() > MAX_SCHEDULE_CRON_LEN {
+        return Err(CloudError::validation(format!(
+            "{}:{}: schedule 'cron' exceeds maximum length of {} characters",
+            file_label, line_no, MAX_SCHEDULE_CRON_LEN
+        )));
+    }
+    Ok(())
 }
 
 fn validate_slug_name(
