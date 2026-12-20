@@ -322,6 +322,9 @@ pub fn print_cloud_help() {
     println!(
         "  secrets <list|set|delete>                 Manage encrypted host-scoped cloud secrets"
     );
+    println!(
+        "  schedules <list|preview>                  List function schedules or preview a cron expression"
+    );
     println!("  fn <list|show|versions|rollback|invoke|runs|schema>");
     println!(
         "                                            Manage, inspect, and invoke cloud functions"
@@ -365,7 +368,7 @@ pub fn print_cloud_help() {
 fn print_subcommand_help(cmd: &str) -> Result<(), CloudError> {
     match cmd {
         "signup" | "login" | "logout" | "whoami" | "plan" | "deploy" | "fn" | "mcp" | "keys"
-        | "secrets" => {
+        | "secrets" | "schedules" => {
             println!("Usage: slice cloud {} [options]", cmd);
             println!();
             print_cloud_help();
@@ -439,6 +442,7 @@ pub fn main(args: &[String]) -> i32 {
         "mcp" => crate::mcp::cmd_mcp(&rest[1..], &flags, &mode),
         "keys" => crate::keys::cmd_keys(&rest[1..], &flags, &mode),
         "secrets" => crate::secrets::cmd_secrets(&rest[1..], &flags, &mode),
+        "schedules" => crate::schedules::cmd_schedules(&rest[1..], &flags, &mode),
         other => Err(CloudError::usage(format!(
             "unknown slice cloud subcommand '{}'; run 'slice cloud help' for available commands",
             other

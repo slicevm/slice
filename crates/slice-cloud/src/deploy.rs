@@ -130,9 +130,6 @@ fn cmd_deploy_impl(
     let manifest = CloudManifest::from_file(&manifest_path)?;
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
 
-    let use_plan_apply =
-        force_plan || (only_fn.is_none() && (!manifest.mcp_servers.is_empty() || prune));
-
     let targets: Vec<(String, CloudFunctionConfig)> = match &only_fn {
         Some(name) => {
             let cfg = manifest.functions.get(name).cloned().ok_or_else(|| {
@@ -150,6 +147,11 @@ fn cmd_deploy_impl(
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
     };
+
+    let any_target_has_schedules = targets.iter().any(|(_, cfg)| cfg.schedules.is_some());
+    let use_plan_apply = force_plan
+        || any_target_has_schedules
+        || (only_fn.is_none() && (!manifest.mcp_servers.is_empty() || prune));
 
     if targets.is_empty() && !use_plan_apply {
         return Err(CloudError::validation(format!(
@@ -195,14 +197,30 @@ fn cmd_deploy_impl(
     )?;
 
     if use_plan_apply {
+        let scoped_manifest;
+        let plan_manifest = if let Some(ref name) = only_fn {
+            let mut m = CloudManifest {
+                account: manifest.account.clone(),
+                functions: std::collections::BTreeMap::new(),
+                mcp_servers: std::collections::BTreeMap::new(),
+                secrets: manifest.secrets.clone(),
+            };
+            if let Some(cfg) = manifest.functions.get(name) {
+                m.functions.insert(name.clone(), cfg.clone());
+            }
+            scoped_manifest = m;
+            &scoped_manifest
+        } else {
+            &manifest
+        };
         return run_declarative_plan_apply(
             &client,
             &store,
             &mut auth,
-            &manifest,
+            plan_manifest,
             &prepared,
             dry_run,
-            prune,
+            if only_fn.is_some() { false } else { prune },
             &secret_warnings,
             mode,
         );
