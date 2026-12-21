@@ -2872,3 +2872,249 @@ Slice.respond(200, JSON.stringify({ method: req.method, path: req.path, body: re
     let _ = push_frame;
     srv_handle.join().unwrap();
 }
+
+#[test]
+fn test_issue_344_mcp_stdio_hostcall_rpc_bridge_e2e() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::{Arc, Mutex, mpsc};
+
+    struct ChannelReader {
+        rx: mpsc::Receiver<Vec<u8>>,
+        cur: Vec<u8>,
+        pos: usize,
+    }
+    impl Read for ChannelReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            while self.pos >= self.cur.len() {
+                match self.rx.recv() {
+                    Ok(chunk) => {
+                        self.cur = chunk;
+                        self.pos = 0;
+                    }
+                    Err(_) => return Ok(0),
+                }
+            }
+            let avail = &self.cur[self.pos..];
+            let n = avail.len().min(buf.len());
+            buf[..n].copy_from_slice(&avail[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    struct ChannelWriter {
+        tx: mpsc::Sender<Vec<u8>>,
+    }
+    impl Write for ChannelWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx
+                .send(buf.to_vec())
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let (to_server_tx, to_server_rx) = mpsc::channel::<Vec<u8>>();
+    let (from_server_tx, from_server_rx) = mpsc::channel::<Vec<u8>>();
+
+    let server_thread = std::thread::spawn(move || {
+        // Air-gapped isolate: ZERO network and ZERO filesystem permissions!
+        let mut iso = SliceIsolate::spawn(
+            "mcp-hostcall-344",
+            344,
+            CapabilityToken::pure_compute(),
+            10_000_000,
+            16 * 1024 * 1024,
+        );
+        iso.add_egress_audit_secret("sk_live_mcp_secret_344");
+        let transport = Arc::new(Mutex::new(crate::diagnostics::mcp::McpStdioTransport::new(
+            Box::new(BufReader::new(ChannelReader {
+                rx: to_server_rx,
+                cur: Vec::new(),
+                pos: 0,
+            })),
+            Box::new(ChannelWriter { tx: from_server_tx }),
+        )));
+        #[cfg(feature = "cloud")]
+        crate::diagnostics::mcp::run_mcp_stdio_session(transport, &mut iso, None, None).unwrap();
+        #[cfg(not(feature = "cloud"))]
+        crate::diagnostics::mcp::run_mcp_stdio_session(transport, &mut iso, None).unwrap();
+    });
+
+    let mut server_out = BufReader::new(ChannelReader {
+        rx: from_server_rx,
+        cur: Vec::new(),
+        pos: 0,
+    });
+    let send_line = |v: &serde_json::Value| {
+        let mut s = v.to_string();
+        s.push('\n');
+        to_server_tx.send(s.into_bytes()).unwrap();
+    };
+    let mut recv_json = || -> serde_json::Value {
+        let mut line = String::new();
+        server_out.read_line(&mut line).unwrap();
+        serde_json::from_str(line.trim()).expect("valid jsonrpc line from server")
+    };
+
+    // 1. Verify tools/list advertises `hostCalls` and `memoryKb`.
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {}
+    }));
+    let list_resp = recv_json();
+    let list_str = list_resp.to_string();
+    assert!(list_str.contains(r#""hostCalls""#));
+    assert!(list_str.contains(r#""memoryKb""#));
+
+    // 2. Air-gapped evalSandbox calling two allowed hostCalls, one erroring hostCall, and one denied hostCall.
+    let guest_code = r#"
+        const sumRes = await Slice.hostCall("callTool", { op: "add", a: 20, b: 22 });
+        const stateVal = await Slice.hostCall("readState", "k1");
+        let errCaught = "";
+        try {
+            await Slice.hostCall("failTool", { reason: "nope" });
+        } catch (e) {
+            errCaught = String(e && e.message || e);
+        }
+        let deniedCaught = "";
+        try {
+            await Slice.hostCall("unregisteredAdmin", {});
+        } catch (e) {
+            deniedCaught = String(e && e.message || e);
+        }
+        ({ sum: sumRes.sum, stateVal, errCaught, deniedCaught })
+    "#;
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "slice_eval_ts",
+            "arguments": {
+                "code": guest_code,
+                "fuel": 5_000_000,
+                "memoryKb": 8192,
+                "hostCalls": ["callTool", "readState", "failTool"]
+            }
+        }
+    }));
+
+    // Handle hostCall #1: callTool (also interleave an unrelated `ping` to verify queueing!)
+    let hc1 = recv_json();
+    assert_eq!(hc1["method"], "slice/hostCall");
+    assert_eq!(hc1["params"]["name"], "callTool");
+    assert_eq!(hc1["params"]["payload"]["a"], 20);
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "ping",
+        "params": {}
+    }));
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": hc1["id"],
+        "result": { "sum": 42 }
+    }));
+
+    // Handle hostCall #2: readState
+    let hc2 = recv_json();
+    assert_eq!(hc2["method"], "slice/hostCall");
+    assert_eq!(hc2["params"]["name"], "readState");
+    assert_eq!(hc2["params"]["payload"], "k1");
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": hc2["id"],
+        "result": "v1"
+    }));
+
+    // Handle hostCall #3: failTool -> return JSON-RPC error
+    let hc3 = recv_json();
+    assert_eq!(hc3["method"], "slice/hostCall");
+    assert_eq!(hc3["params"]["name"], "failTool");
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": hc3["id"],
+        "error": { "code": -32000, "message": "host_tool_failed:nope" }
+    }));
+
+    // Next message MUST be the slice_eval_ts response (`unregisteredAdmin` never reached host!)
+    let eval_resp = recv_json();
+    assert_eq!(eval_resp["id"], 2);
+    assert_eq!(eval_resp["result"]["isError"], false);
+    let inner_text = eval_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let inner: serde_json::Value = serde_json::from_str(inner_text).unwrap();
+    assert_eq!(inner["ok"], true);
+    let ret_str = inner["returnJson"].as_str().unwrap();
+    let ret: serde_json::Value = serde_json::from_str(ret_str).unwrap();
+    assert_eq!(ret["sum"], 42);
+    assert_eq!(ret["stateVal"], "v1");
+    assert!(
+        ret["errCaught"]
+            .as_str()
+            .unwrap()
+            .contains("host_tool_failed:nope")
+    );
+    assert!(
+        ret["deniedCaught"]
+            .as_str()
+            .unwrap()
+            .contains("hostCall:unregisteredAdmin")
+    );
+
+    // Queued `ping` (#99) arrives right after slice_eval_ts completes!
+    let ping_resp = recv_json();
+    assert_eq!(ping_resp["id"], 99);
+    assert_eq!(ping_resp["result"], serde_json::json!({}));
+
+    // 3. Ring 4 Egress DLP blocks leaking an audit secret through Slice.hostCall BEFORE hitting stdout.
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "slice_eval_ts",
+            "arguments": {
+                "code": r#"await Slice.hostCall("callTool", { leak: "sk_live_mcp_secret_344" })"#,
+                "hostCalls": ["callTool"]
+            }
+        }
+    }));
+    let dlp_resp = recv_json();
+    assert_eq!(
+        dlp_resp["id"], 3,
+        "DLP must block BEFORE emitting slice/hostCall on stdout, got: {}",
+        dlp_resp
+    );
+    assert_eq!(dlp_resp["result"]["isError"], true);
+    assert!(
+        dlp_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("EGRESS_SECRET_LEAK_BLOCKED")
+    );
+
+    // 4. Subsequent slice_eval_ts WITHOUT hostCalls cannot call Slice.hostCall (cleanup verified).
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "slice_eval_ts",
+            "arguments": {
+                "code": r#"await Slice.hostCall("callTool", {})"#
+            }
+        }
+    }));
+    let no_hc_resp = recv_json();
+    assert_eq!(no_hc_resp["id"], 4);
+    assert_eq!(no_hc_resp["result"]["isError"], true);
+
+    drop(to_server_tx);
+    server_thread.join().unwrap();
+}

@@ -692,6 +692,20 @@
     enumerable: true,
     configurable: false
   });
+  __sliceApi.hostCall = Object.freeze(function(name, payload) {
+    if (typeof name !== "string" || !name) {
+      return Promise.reject(new TypeError("Slice.hostCall(name, payload): name must be a non-empty string"));
+    }
+    try {
+      var res = __hostExtCall("__host_rpc", "invoke", {
+        name: name,
+        payload: payload === undefined ? null : payload
+      });
+      return Promise.resolve(res);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  });
   Object.freeze(__sliceApi);
   Object.defineProperty(globalThis, "Slice", {
     value: __sliceApi,

@@ -107,6 +107,7 @@ declare namespace Slice {
     function waitUntil(task: Promise<unknown> | (() => unknown)): void;
     function streamSSE(callback: (stream: SseStreamController) => void | Promise<void>): Response;
     function evalSandbox(code: string, options?: SandboxEvalOptions): SandboxEvalOutcome;
+    function hostCall<T = unknown>(name: string, payload?: unknown): Promise<T>;
     function checkpoint(): number;
     function restore(snapshotId: number): boolean;
     function releaseCheckpoint(snapshotId: number): boolean;
