@@ -97,6 +97,8 @@ fn push_string_or_array_arg(args: &serde_json::Value, key: &str, out: &mut Vec<S
     }
 }
 
+const MAX_PENDING_INBOUND_MCP_MESSAGES: usize = 256;
+
 /// Shared bidirectional stdio transport for `slice mcp`, allowing `Slice.hostCall(name, payload)`
 /// inside `slice_eval_ts` to emit JSON-RPC 2.0 `slice/hostCall` requests and await matching
 /// responses while queuing any unrelated inbound MCP messages (#344).
@@ -171,26 +173,31 @@ impl McpStdioTransport {
                     if trimmed.is_empty() {
                         continue;
                     }
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed)
-                        && parsed.get("method").is_none()
-                        && parsed.get("id").and_then(|v| v.as_str()) == Some(call_id.as_str())
-                    {
-                        if let Some(err_obj) = parsed.get("error") {
-                            let msg = err_obj
-                                .get("message")
-                                .and_then(|m| m.as_str())
-                                .map(str::to_string)
-                                .unwrap_or_else(|| err_obj.to_string());
-                            return Err(ExtError::Message(msg));
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                        if parsed.get("method").is_none() {
+                            if parsed.get("id").and_then(|v| v.as_str()) == Some(call_id.as_str()) {
+                                if let Some(err_obj) = parsed.get("error") {
+                                    let msg = err_obj
+                                        .get("message")
+                                        .and_then(|m| m.as_str())
+                                        .map(str::to_string)
+                                        .unwrap_or_else(|| err_obj.to_string());
+                                    return Err(ExtError::Message(msg));
+                                }
+                                let result = parsed
+                                    .get("result")
+                                    .cloned()
+                                    .unwrap_or(serde_json::Value::Null);
+                                return Ok(ExtValue::Json(result));
+                            }
+                            // Ignore orphaned JSON-RPC responses for unknown/stale IDs so they are
+                            // not re-dispatched as invalid requests by the outer MCP loop.
+                            continue;
                         }
-                        let result = parsed
-                            .get("result")
-                            .cloned()
-                            .unwrap_or(serde_json::Value::Null);
-                        return Ok(ExtValue::Json(result));
+                        if self.pending_inbound.len() < MAX_PENDING_INBOUND_MCP_MESSAGES {
+                            self.pending_inbound.push_back(trimmed.to_string());
+                        }
                     }
-                    // Unrelated inbound MCP request/notification arrived while waiting for hostCall.
-                    self.pending_inbound.push_back(trimmed.to_string());
                 }
                 Err(e) => {
                     return Err(ExtError::Message(format!("hostCall read failed: {}", e)));
