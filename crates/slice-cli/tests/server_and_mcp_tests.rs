@@ -3118,3 +3118,255 @@ fn test_issue_344_mcp_stdio_hostcall_rpc_bridge_e2e() {
     drop(to_server_tx);
     server_thread.join().unwrap();
 }
+
+#[test]
+fn test_issue_344_mcp_hostcall_robustness_edge_cases() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::{Arc, Mutex, mpsc};
+
+    struct ChannelReader {
+        rx: mpsc::Receiver<Vec<u8>>,
+        cur: Vec<u8>,
+        pos: usize,
+    }
+    impl Read for ChannelReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            while self.pos >= self.cur.len() {
+                match self.rx.recv() {
+                    Ok(chunk) => {
+                        self.cur = chunk;
+                        self.pos = 0;
+                    }
+                    Err(_) => return Ok(0),
+                }
+            }
+            let avail = &self.cur[self.pos..];
+            let n = avail.len().min(buf.len());
+            buf[..n].copy_from_slice(&avail[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    struct ChannelWriter {
+        tx: mpsc::Sender<Vec<u8>>,
+    }
+    impl Write for ChannelWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx
+                .send(buf.to_vec())
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let (to_server_tx, to_server_rx) = mpsc::channel::<Vec<u8>>();
+    let (from_server_tx, from_server_rx) = mpsc::channel::<Vec<u8>>();
+
+    let server_thread = std::thread::spawn(move || {
+        let mut iso = SliceIsolate::spawn(
+            "mcp-hostcall-344-robust",
+            345,
+            CapabilityToken::pure_compute(),
+            10_000_000,
+            16 * 1024 * 1024,
+        );
+        iso.add_egress_audit_secret("sk_live_b64_secret_344");
+        iso.add_scoped_secret(slice_sandbox::ScopedSecret {
+            value: "sk_scoped_real_val_344".to_string(),
+            hosts: vec!["api.openai.com".to_string()],
+            placeholder: Some("__slice_secret_placeholder_344__".to_string()),
+        });
+        let transport = Arc::new(Mutex::new(crate::diagnostics::mcp::McpStdioTransport::new(
+            Box::new(BufReader::new(ChannelReader {
+                rx: to_server_rx,
+                cur: Vec::new(),
+                pos: 0,
+            })),
+            Box::new(ChannelWriter { tx: from_server_tx }),
+        )));
+        #[cfg(feature = "cloud")]
+        crate::diagnostics::mcp::run_mcp_stdio_session(transport, &mut iso, None, None).unwrap();
+        #[cfg(not(feature = "cloud"))]
+        crate::diagnostics::mcp::run_mcp_stdio_session(transport, &mut iso, None).unwrap();
+    });
+
+    let mut server_out = BufReader::new(ChannelReader {
+        rx: from_server_rx,
+        cur: Vec::new(),
+        pos: 0,
+    });
+    let send_raw = |s: &str| {
+        to_server_tx.send(s.as_bytes().to_vec()).unwrap();
+    };
+    let send_line = |v: &serde_json::Value| {
+        let mut s = v.to_string();
+        s.push('\n');
+        to_server_tx.send(s.into_bytes()).unwrap();
+    };
+    let mut recv_json = || -> serde_json::Value {
+        let mut line = String::new();
+        server_out.read_line(&mut line).unwrap();
+        serde_json::from_str(line.trim()).expect("valid jsonrpc line from server")
+    };
+
+    // 1. Frozen Slice.hostCall immutability, bad name validation, undefined payload -> null,
+    //    Promise.all multi-call, and nested evalSandbox non-inheritance.
+    let edge_code = r#"
+        // Attempting to overwrite frozen Slice.hostCall must fail silently or throw
+        let tamperFailed = false;
+        try {
+            (function() {
+                "use strict";
+                Slice.hostCall = () => "hacked";
+            })();
+        } catch (_e) {
+            tamperFailed = true;
+        }
+
+        let emptyNameErr = "";
+        try {
+            await Slice.hostCall("", { x: 1 });
+        } catch (e) {
+            emptyNameErr = String(e && e.message || e);
+        }
+
+        // Promise.all with undefined payload and nested JSON
+        const [r1, r2] = await Promise.all([
+            Slice.hostCall("echo"),
+            Slice.hostCall("echo", { nested: [1, true, null, "ok"] }),
+        ]);
+
+        // Nested evalSandbox without explicit allowExt must NOT inherit hostCall
+        const nested = Slice.evalSandbox(`
+            let out = "CHILD_ALLOWED";
+            try {
+                await Slice.hostCall("echo", "from-child");
+            } catch (e) {
+                out = "CHILD_DENIED:" + String(e && e.message || e);
+            }
+            out
+        `);
+
+        ({ tamperFailed, emptyNameErr, r1, r2, nestedVal: nested.returnValue })
+    "#;
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+            "name": "slice_eval_ts",
+            "arguments": {
+                "code": edge_code,
+                "hostCalls": ["echo"]
+            }
+        }
+    }));
+
+    // For hc1, inject a stray non-JSON line AND an orphaned stale-ID response before the real response!
+    let hc1 = recv_json();
+    assert_eq!(hc1["method"], "slice/hostCall");
+    assert_eq!(hc1["params"]["payload"], serde_json::Value::Null);
+    send_raw("not valid json at all\n");
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "hc_stale_999",
+        "result": "must-be-ignored"
+    }));
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": hc1["id"],
+        "result": "echo-null"
+    }));
+
+    let hc2 = recv_json();
+    assert_eq!(hc2["method"], "slice/hostCall");
+    assert_eq!(hc2["params"]["payload"]["nested"][3], "ok");
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": hc2["id"],
+        "result": { "got": hc2["params"]["payload"] }
+    }));
+
+    let resp10 = recv_json();
+    assert_eq!(resp10["id"], 10);
+    assert_eq!(resp10["result"]["isError"], false);
+    let inner: serde_json::Value =
+        serde_json::from_str(resp10["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let ret: serde_json::Value =
+        serde_json::from_str(inner["returnJson"].as_str().unwrap()).unwrap();
+    assert_eq!(ret["tamperFailed"], true);
+    assert!(
+        ret["emptyNameErr"]
+            .as_str()
+            .unwrap()
+            .contains("non-empty string")
+    );
+    assert_eq!(ret["r1"], "echo-null");
+    assert_eq!(ret["r2"]["got"]["nested"][0], 1);
+    assert!(
+        ret["nestedVal"].as_str().unwrap().contains("CHILD_DENIED:"),
+        "nested evalSandbox must not inherit hostCall: {:?}",
+        ret["nestedVal"]
+    );
+
+    // 2. Base64-encoded audit secret AND host-scoped secret real value are BOTH blocked by DLP before stdout.
+    let b64_secret = slice_engine::base64_encode(b"sk_live_b64_secret_344", false);
+    for (req_id, payload_expr) in [
+        (11, format!("{{ leak: \"{}\" }}", b64_secret)),
+        (12, "{ leak: \"sk_scoped_real_val_344\" }".to_string()),
+    ] {
+        send_line(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "tools/call",
+            "params": {
+                "name": "slice_eval_ts",
+                "arguments": {
+                    "code": format!("await Slice.hostCall(\"echo\", {})", payload_expr),
+                    "hostCalls": ["echo"]
+                }
+            }
+        }));
+        let dlp_resp = recv_json();
+        assert_eq!(dlp_resp["id"], req_id);
+        assert_eq!(dlp_resp["result"]["isError"], true);
+        assert!(
+            dlp_resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("EGRESS_SECRET_LEAK_BLOCKED")
+        );
+    }
+
+    // 3. EOF on stdin mid-hostCall returns a clean error without hanging or panicking.
+    send_line(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "tools/call",
+        "params": {
+            "name": "slice_eval_ts",
+            "arguments": {
+                "code": r#"await Slice.hostCall("echo", "wait-for-eof")"#,
+                "hostCalls": ["echo"]
+            }
+        }
+    }));
+    let hc_eof = recv_json();
+    assert_eq!(hc_eof["method"], "slice/hostCall");
+    drop(to_server_tx); // close stdin mid-hostCall!
+    let eof_resp = recv_json();
+    assert_eq!(eof_resp["id"], 13);
+    assert_eq!(eof_resp["result"]["isError"], true);
+    assert!(
+        eof_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("EOF on stdin")
+    );
+
+    server_thread.join().unwrap();
+}
