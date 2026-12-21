@@ -16,13 +16,20 @@ jobs:
   build-release:
     name: Build Release Binary (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive_name: slice-linux-x86_64.tar.gz
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive_name: slice-linux-aarch64.tar.gz
           - os: macos-15
             target: aarch64-apple-darwin
             archive_name: slice-macos-aarch64.tar.gz
@@ -32,6 +39,9 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive_name: slice-windows-x86_64.zip
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            archive_name: slice-windows-aarch64.zip
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,6 +70,21 @@ jobs:
 
       - name: Build optimized release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Verify Linux GLIBC <= 2.35 baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          MAX_GLIBC="$(readelf -V "target/${{ matrix.target }}/release/slice" \
+            | grep -oE 'GLIBC_[0-9]+\.[0-9]+' \
+            | sed 's/GLIBC_//' \
+            | sort -V \
+            | tail -n 1)"
+          echo "Max required GLIBC version: ${MAX_GLIBC:-none}"
+          if [ -n "$MAX_GLIBC" ] && [ "$(printf '%s\n2.35\n' "$MAX_GLIBC" | sort -V | tail -n 1)" != "2.35" ]; then
+            echo "::error::Built Linux binary requires GLIBC_${MAX_GLIBC} (> 2.35 baseline)"
+            exit 1
+          fi
 
       - name: Verify built binary --version matches release tag (Unix)
         if: startsWith(github.ref, 'refs/tags/v') && (runner.os == 'Linux' || runner.os == 'macOS')
@@ -110,6 +135,11 @@ jobs:
           Compress-Archive -Path "dist/*" -DestinationPath "${{ matrix.archive_name }}" -Force
           $hash = (Get-FileHash "${{ matrix.archive_name }}" -Algorithm SHA256).Hash.ToLower()
           "$hash  ${{ matrix.archive_name }}" | Out-File -Encoding ascii "${{ matrix.archive_name }}.sha256"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ matrix.archive_name }}
 
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
