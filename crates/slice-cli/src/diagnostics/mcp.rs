@@ -4,9 +4,15 @@ use crate::commands::artifacts::{
 };
 use crate::config::ResolvedExecutionConfig;
 use anyhow::Result;
-use slice_engine::SliceIsolate;
-use std::io::{BufRead, Write};
+use rustc_hash::FxHashSet;
+use slice_engine::{
+    ExtCallCtx, ExtError, ExtMethod, ExtResult, ExtValue, ExtensionRegistry, SliceExtension,
+    SliceIsolate,
+};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 /// Maximum allowed MCP JSON-RPC 2.0 request line length (`4 MB`) (`CLI-SEC-04`).
 pub(crate) const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
@@ -24,7 +30,7 @@ pub(crate) enum McpLineRead {
 
 /// Reads a single `\n`-delimited JSON-RPC line from `reader` into `out` while bounding
 /// in-memory growth strictly at `max_bytes` and draining any oversized remainder without OOM.
-pub(crate) fn read_bounded_mcp_line<R: BufRead>(
+pub(crate) fn read_bounded_mcp_line<R: BufRead + ?Sized>(
     reader: &mut R,
     out: &mut Vec<u8>,
     max_bytes: usize,
@@ -91,6 +97,159 @@ fn push_string_or_array_arg(args: &serde_json::Value, key: &str, out: &mut Vec<S
     }
 }
 
+/// Shared bidirectional stdio transport for `slice mcp`, allowing `Slice.hostCall(name, payload)`
+/// inside `slice_eval_ts` to emit JSON-RPC 2.0 `slice/hostCall` requests and await matching
+/// responses while queuing any unrelated inbound MCP messages (#344).
+pub(crate) struct McpStdioTransport {
+    reader: Box<dyn BufRead + Send>,
+    writer: Box<dyn Write + Send>,
+    pending_inbound: VecDeque<String>,
+    next_call_id: u64,
+}
+
+impl McpStdioTransport {
+    pub(crate) fn new(reader: Box<dyn BufRead + Send>, writer: Box<dyn Write + Send>) -> Self {
+        Self {
+            reader,
+            writer,
+            pending_inbound: VecDeque::new(),
+            next_call_id: 0,
+        }
+    }
+
+    pub(crate) fn read_next_inbound_line(
+        &mut self,
+        raw_line: &mut Vec<u8>,
+    ) -> std::io::Result<McpLineRead> {
+        if let Some(queued) = self.pending_inbound.pop_front() {
+            raw_line.clear();
+            raw_line.extend_from_slice(queued.as_bytes());
+            return Ok(McpLineRead::Line);
+        }
+        read_bounded_mcp_line(&mut *self.reader, raw_line, MAX_MCP_LINE_BYTES)
+    }
+
+    pub(crate) fn write_line(&mut self, line: &str) -> std::io::Result<()> {
+        writeln!(self.writer, "{}", line)?;
+        self.writer.flush()
+    }
+
+    fn invoke_host_call(&mut self, name: &str, payload: serde_json::Value) -> ExtResult {
+        self.next_call_id = self.next_call_id.saturating_add(1);
+        let call_id = format!("hc_{}", self.next_call_id);
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": call_id,
+            "method": "slice/hostCall",
+            "params": {
+                "name": name,
+                "payload": payload,
+            }
+        });
+        if let Err(e) = self.write_line(&req.to_string()) {
+            return Err(ExtError::Message(format!("hostCall write failed: {}", e)));
+        }
+
+        let mut buf = Vec::with_capacity(4096);
+        loop {
+            match read_bounded_mcp_line(&mut *self.reader, &mut buf, MAX_MCP_LINE_BYTES) {
+                Ok(McpLineRead::Eof) => {
+                    return Err(ExtError::Message(
+                        "hostCall bridge closed (EOF on stdin)".to_string(),
+                    ));
+                }
+                Ok(McpLineRead::TooLong) => {
+                    return Err(ExtError::Message(
+                        "hostCall response exceeded 4 MB MCP line limit".to_string(),
+                    ));
+                }
+                Ok(McpLineRead::Line) => {
+                    let Ok(line_str) = std::str::from_utf8(&buf) else {
+                        continue;
+                    };
+                    let trimmed = line_str.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed)
+                        && parsed.get("method").is_none()
+                        && parsed.get("id").and_then(|v| v.as_str()) == Some(call_id.as_str())
+                    {
+                        if let Some(err_obj) = parsed.get("error") {
+                            let msg = err_obj
+                                .get("message")
+                                .and_then(|m| m.as_str())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| err_obj.to_string());
+                            return Err(ExtError::Message(msg));
+                        }
+                        let result = parsed
+                            .get("result")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null);
+                        return Ok(ExtValue::Json(result));
+                    }
+                    // Unrelated inbound MCP request/notification arrived while waiting for hostCall.
+                    self.pending_inbound.push_back(trimmed.to_string());
+                }
+                Err(e) => {
+                    return Err(ExtError::Message(format!("hostCall read failed: {}", e)));
+                }
+            }
+        }
+    }
+}
+
+const HOST_RPC_METHODS: &[ExtMethod] = &[ExtMethod::sync("invoke")
+    .with_max_arg_bytes(1024 * 1024)
+    .with_max_result_bytes(2 * 1024 * 1024)];
+
+struct StdioHostRpcExtension {
+    transport: Arc<Mutex<McpStdioTransport>>,
+    allowed_names: FxHashSet<String>,
+}
+
+impl SliceExtension for StdioHostRpcExtension {
+    fn name(&self) -> &'static str {
+        "__host_rpc"
+    }
+
+    fn methods(&self) -> &'static [ExtMethod] {
+        HOST_RPC_METHODS
+    }
+
+    fn call(&self, ctx: &ExtCallCtx, method: &str, arg: ExtValue) -> ExtResult {
+        if ctx.is_cancelled() {
+            return Err(ExtError::Cancelled);
+        }
+        if method != "invoke" {
+            return Err(ExtError::Denied(format!("__host_rpc.{}", method)));
+        }
+        let ExtValue::Json(obj) = arg else {
+            return Err(ExtError::InvalidArgument(
+                "hostCall expects JSON { name, payload }".to_string(),
+            ));
+        };
+        let Some(name) = obj.get("name").and_then(|v| v.as_str()) else {
+            return Err(ExtError::InvalidArgument(
+                "hostCall requires a non-empty string name".to_string(),
+            ));
+        };
+        if !self.allowed_names.contains(name) {
+            return Err(ExtError::Denied(format!("hostCall:{}", name)));
+        }
+        let payload = obj
+            .get("payload")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let mut guard = self
+            .transport
+            .lock()
+            .map_err(|_| ExtError::Message("hostCall transport lock poisoned".to_string()))?;
+        guard.invoke_host_call(name, payload)
+    }
+}
+
 fn parse_mcp_sandbox_eval_options(args: &serde_json::Value) -> slice_engine::SandboxEvalOptions {
     let mut opts = slice_engine::SandboxEvalOptions {
         tenant_id: args
@@ -101,6 +260,11 @@ fn parse_mcp_sandbox_eval_options(args: &serde_json::Value) -> slice_engine::San
         memory_bytes: ["memory", "memoryBytes", "maxMemoryBytes"]
             .iter()
             .find_map(|k| args.get(*k).and_then(|v| v.as_u64()))
+            .or_else(|| {
+                args.get("memoryKb")
+                    .and_then(|v| v.as_u64())
+                    .map(|kb| kb.saturating_mul(1024))
+            })
             .map(|m| usize::try_from(m).unwrap_or(usize::MAX)),
         deterministic_seed: args.get("deterministicSeed").and_then(|v| v.as_u64()),
         checkpoints: ["checkpoints", "allowCheckpoints"]
@@ -318,12 +482,36 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut stdout = std::io::stdout();
+    let transport = Arc::new(Mutex::new(McpStdioTransport::new(
+        Box::new(BufReader::new(std::io::stdin())),
+        Box::new(std::io::stdout()),
+    )));
+    run_mcp_stdio_session(
+        transport,
+        &mut isolate,
+        artifacts_dir.as_deref(),
+        #[cfg(feature = "cloud")]
+        fn_registry.as_mut(),
+    )
+}
+
+pub(crate) fn run_mcp_stdio_session(
+    transport: Arc<Mutex<McpStdioTransport>>,
+    isolate: &mut SliceIsolate,
+    artifacts_dir: Option<&Path>,
+    #[cfg(feature = "cloud")] mut fn_registry: Option<
+        &mut super::mcp_functions::LocalMcpFunctionsRegistry,
+    >,
+) -> Result<()> {
     let mut raw_line = Vec::with_capacity(4096);
     loop {
-        match read_bounded_mcp_line(&mut reader, &mut raw_line, MAX_MCP_LINE_BYTES)? {
+        let read_res = {
+            let mut guard = transport
+                .lock()
+                .map_err(|_| anyhow::anyhow!("MCP stdio transport lock poisoned"))?;
+            guard.read_next_inbound_line(&mut raw_line)?
+        };
+        match read_res {
             McpLineRead::Eof => break,
             McpLineRead::TooLong => {
                 let err_resp = serde_json::json!({
@@ -331,8 +519,10 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
                     "id": null,
                     "error": { "code": -32600, "message": "Invalid Request: MCP JSON-RPC line exceeds 4 MB limit" }
                 });
-                writeln!(stdout, "{}", err_resp)?;
-                stdout.flush()?;
+                let mut guard = transport
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("MCP stdio transport lock poisoned"))?;
+                guard.write_line(&err_resp.to_string())?;
             }
             McpLineRead::Line => {
                 let line_str = match std::str::from_utf8(&raw_line) {
@@ -343,39 +533,46 @@ pub(crate) fn cmd_mcp(args: &[String]) -> Result<()> {
                             "id": null,
                             "error": { "code": -32700, "message": format!("Parse error: invalid UTF-8 ({})", e) }
                         });
-                        writeln!(stdout, "{}", err_resp)?;
-                        stdout.flush()?;
+                        let mut guard = transport
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("MCP stdio transport lock poisoned"))?;
+                        guard.write_line(&err_resp.to_string())?;
                         continue;
                     }
                 };
                 #[cfg(feature = "cloud")]
-                if let Some(reg) = fn_registry.as_mut()
+                if let Some(reg) = fn_registry.as_deref_mut()
                     && reg.watch
                     && reg.reload_if_changed().unwrap_or(false)
                 {
-                    writeln!(
-                        stdout,
-                        r#"{{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}}"#
+                    let mut guard = transport
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("MCP stdio transport lock poisoned"))?;
+                    guard.write_line(
+                        r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#,
                     )?;
-                    stdout.flush()?;
                 }
                 if !line_str.is_empty() {
                     #[cfg(feature = "cloud")]
-                    let resp_opt = handle_mcp_jsonrpc_line_full(
+                    let resp_opt = handle_mcp_jsonrpc_line_impl(
                         line_str,
-                        &mut isolate,
-                        artifacts_dir.as_deref(),
-                        fn_registry.as_ref(),
+                        isolate,
+                        artifacts_dir,
+                        Some(&transport),
+                        fn_registry.as_deref(),
                     );
                     #[cfg(not(feature = "cloud"))]
-                    let resp_opt = handle_mcp_jsonrpc_line_with_artifacts_dir(
+                    let resp_opt = handle_mcp_jsonrpc_line_impl(
                         line_str,
-                        &mut isolate,
-                        artifacts_dir.as_deref(),
+                        isolate,
+                        artifacts_dir,
+                        Some(&transport),
                     );
                     if let Some(resp_json) = resp_opt {
-                        writeln!(stdout, "{}", resp_json)?;
-                        stdout.flush()?;
+                        let mut guard = transport
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("MCP stdio transport lock poisoned"))?;
+                        guard.write_line(&resp_json)?;
                     }
                 }
             }
@@ -462,7 +659,7 @@ pub(crate) fn handle_mcp_jsonrpc_line_with_artifacts_dir(
     }
     #[cfg(not(feature = "cloud"))]
     {
-        handle_mcp_jsonrpc_line_impl(line, isolate, artifacts_dir)
+        handle_mcp_jsonrpc_line_impl(line, isolate, artifacts_dir, None)
     }
 }
 
@@ -473,13 +670,14 @@ pub(crate) fn handle_mcp_jsonrpc_line_full(
     artifacts_dir: Option<&Path>,
     fn_registry: Option<&super::mcp_functions::LocalMcpFunctionsRegistry>,
 ) -> Option<String> {
-    handle_mcp_jsonrpc_line_impl(line, isolate, artifacts_dir, fn_registry)
+    handle_mcp_jsonrpc_line_impl(line, isolate, artifacts_dir, None, fn_registry)
 }
 
 fn handle_mcp_jsonrpc_line_impl(
     line: &str,
     isolate: &mut SliceIsolate,
     artifacts_dir: Option<&Path>,
+    host_rpc_transport: Option<&Arc<Mutex<McpStdioTransport>>>,
     #[cfg(feature = "cloud")] fn_registry: Option<&super::mcp_functions::LocalMcpFunctionsRegistry>,
 ) -> Option<String> {
     if line.len() > MAX_MCP_LINE_BYTES {
@@ -608,6 +806,7 @@ fn handle_mcp_jsonrpc_line_impl(
                             "fuel": { "type": "integer", "description": "Optional CPU fuel limit for this call (capped by the server --fuel ceiling)" },
                             "memory": { "type": "integer", "description": "Optional memory limit in bytes for this call (capped by the server --memory ceiling)" },
                             "memoryBytes": { "type": "integer", "description": "Optional memory limit in bytes (alias for memory, capped by the server --memory ceiling)" },
+                            "memoryKb": { "type": "integer", "description": "Optional memory limit in kilobytes (capped by the server --memory ceiling)" },
                             "timeoutMs": { "type": "integer", "description": "Optional wall-clock timeout in milliseconds for this call (capped by the server timeout ceiling)" },
                             "allowRead": { "type": ["string", "array"], "description": "Optional readable path prefix(es) for this call (must be a subset of server grants)" },
                             "allowWrite": { "type": ["string", "array"], "description": "Optional writable path prefix(es) for this call (must be a subset of server grants)" },
@@ -617,6 +816,7 @@ fn handle_mcp_jsonrpc_line_impl(
                             "allowPrivateNetworks": { "type": "boolean", "description": "Optional opt-in for DNS hostnames resolving to private/loopback IPs (must also be enabled on the server; cloud metadata IPs are always blocked)" },
                             "allowExec": { "type": ["string", "array"], "description": "Optional allowed subprocess binary name(s) (must be a subset of server grants)" },
                             "allowExt": { "type": ["string", "array"], "description": "Optional allowed host extension(s) or method(s) such as 'store' or 'store.get' (must be a subset of server grants)" },
+                            "hostCalls": { "type": ["string", "array"], "description": "Optional allowlist of host function names reachable from guest code via await Slice.hostCall(name, payload) over the MCP stdio JSON-RPC bridge (zero network permissions required)" },
                             "allowEnv": { "type": ["string", "array"], "description": "Optional allowed environment variable key(s) (must be a subset of server grants)" },
                             "auditSecret": { "type": ["string", "array"], "description": "Optional secret value(s) to block from appearing in outputs or outbound requests" },
                             "auditSecrets": { "type": ["string", "array"], "description": "Optional list of secret values to block from appearing in outputs or outbound requests" },
@@ -714,7 +914,31 @@ fn handle_mcp_jsonrpc_line_impl(
             match tool_name {
                 "slice_eval_ts" => {
                     let code = args.get("code").and_then(|c| c.as_str()).unwrap_or("");
-                    let opts = parse_mcp_sandbox_eval_options(&args);
+                    let mut opts = parse_mcp_sandbox_eval_options(&args);
+                    let mut host_call_names = Vec::new();
+                    push_string_or_array_arg(&args, "hostCalls", &mut host_call_names);
+                    let attached_host_rpc = if !host_call_names.is_empty()
+                        && let Some(tx) = host_rpc_transport
+                    {
+                        let mut allowed_names = FxHashSet::default();
+                        for n in host_call_names {
+                            allowed_names.insert(n);
+                        }
+                        let mut reg = ExtensionRegistry::default();
+                        reg.register(Arc::new(StdioHostRpcExtension {
+                            transport: Arc::clone(tx),
+                            allowed_names,
+                        }));
+                        isolate.set_extensions(Some(reg));
+                        isolate
+                            .compartment
+                            .capabilities
+                            .push_extension("__host_rpc.invoke");
+                        opts.allow_ext.push("__host_rpc.invoke".to_string());
+                        true
+                    } else {
+                        false
+                    };
                     // Strictly attenuate per-call fuel, memory, and checkpoint limits against
                     // the host MCP isolate's configured ceilings (never raise fuel_limit,
                     // memory_limit_bytes, or reset session checkpoints_taken).
@@ -722,6 +946,14 @@ fn handle_mcp_jsonrpc_line_impl(
                     isolate.child_fuel_consumed = 0;
                     isolate.sync_live_kv_memory();
                     let outcome = isolate.eval_sandbox(code, opts);
+                    if attached_host_rpc {
+                        isolate.set_extensions(None);
+                        isolate
+                            .compartment
+                            .capabilities
+                            .allowed_extensions
+                            .retain(|e| e != "__host_rpc.invoke");
+                    }
                     isolate.compartment.fuel_consumed = 0;
                     isolate.child_fuel_consumed = 0;
                     isolate.sync_live_kv_memory();

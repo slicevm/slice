@@ -14,7 +14,7 @@ use crate::bindings::helpers::{
 };
 use crate::boa_realm::{
     BOA_ACTIVE_DEADLINE, BOA_ACTIVE_EXTENSIONS, BOA_ACTIVE_INTERRUPT, BOA_ALLOWED_EXTENSIONS,
-    BOA_CHECKPOINT_STATS, BOA_DET_STATE, BOA_EGRESS_SECRETS, BOA_FUEL_BUDGET,
+    BOA_CHECKPOINT_STATS, BOA_DET_STATE, BOA_EGRESS_SECRETS, BOA_FUEL_BUDGET, BOA_SCOPED_SECRETS,
     record_boa_ocap_denial,
 };
 use crate::extensions::{ExtCallCtx, ExtError, ExtValue};
@@ -126,29 +126,41 @@ fn scan_ext_value_dlp(
     arg: &ExtValue,
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsResult<()> {
-    let has_secrets = BOA_EGRESS_SECRETS.with(|s| !s.borrow().is_empty());
+    let has_secrets = BOA_EGRESS_SECRETS.with(|s| !s.borrow().is_empty())
+        || BOA_SCOPED_SECRETS.with(|s| !s.borrow().is_empty());
     if !has_secrets {
         return Ok(());
     }
     let leaked = BOA_EGRESS_SECRETS.with(|secrets_cell| {
         let secrets = secrets_cell.borrow();
-        match arg {
-            ExtValue::Json(v) => {
-                let s = serde_json::to_string(v).unwrap_or_default();
-                verify_egress_secrets_slice(tenant_id, &secrets, &s).is_err()
-            }
-            ExtValue::Bytes(bytes) => {
-                let lossy = String::from_utf8_lossy(bytes);
-                if verify_egress_secrets_slice(tenant_id, &secrets, &lossy).is_err() {
-                    return true;
+        BOA_SCOPED_SECRETS.with(|scoped_cell| {
+            let scoped = scoped_cell.borrow();
+            match arg {
+                ExtValue::Json(v) => {
+                    let s = serde_json::to_string(v).unwrap_or_default();
+                    slice_sandbox::verify_egress_secrets_non_host(tenant_id, &secrets, &scoped, &s)
+                        .is_err()
                 }
-                if !bytes.is_empty() && !bytes.is_ascii() {
-                    let b64 = base64_encode(bytes, false);
-                    return verify_egress_secrets_slice(tenant_id, &secrets, &b64).is_err();
+                ExtValue::Bytes(bytes) => {
+                    let lossy = String::from_utf8_lossy(bytes);
+                    if slice_sandbox::verify_egress_secrets_non_host(
+                        tenant_id, &secrets, &scoped, &lossy,
+                    )
+                    .is_err()
+                    {
+                        return true;
+                    }
+                    if !bytes.is_empty() && !bytes.is_ascii() {
+                        let b64 = base64_encode(bytes, false);
+                        return slice_sandbox::verify_egress_secrets_non_host(
+                            tenant_id, &secrets, &scoped, &b64,
+                        )
+                        .is_err();
+                    }
+                    false
                 }
-                false
             }
-        }
+        })
     });
     if leaked {
         let violation = SandboxViolation::EgressSecretLeakBlocked {
