@@ -112,6 +112,16 @@ jobs:
             exit 1
           }
 
+      - name: Verify license files are non-empty
+        shell: bash
+        run: |
+          for f in LICENSE-APACHE LICENSE-MIT; do
+            if [ ! -s "$f" ]; then
+              echo "::error::$f is missing or empty"
+              exit 1
+            fi
+          done
+
       - name: Package Unix (Linux and macOS) release archive
         if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
